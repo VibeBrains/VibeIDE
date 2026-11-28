@@ -31,6 +31,7 @@ import { createHash } from 'crypto';
 import { generateUuid } from '../../../../../base/common/uuid.js';
 import { availableTools, InternalToolInfo } from '../../common/prompt/prompts.js';
 import { toolSchemasChars } from '../../common/prompt/toolDeferral.js';
+import { toolInputSchemaOf } from '../../common/prompt/toolInputSchema.js';
 import { TOOL_NAME_ALIASES, applyParamAliases } from '../../common/prompt/toolAliases.js';
 import { lenientJsonParseObject } from '../../common/lenientJson.js';
 import { hasToolCallMarkup } from '../../common/xmlToolNormalize.js';
@@ -1280,23 +1281,6 @@ function repairToolArgsViaAliases(canonicalToolName: string, rawInput: unknown):
 	return { input: JSON.stringify(aliased), changed: true };
 }
 
-/**
- * The JSON schema of a tool's arguments as the wire declares it: every parameter a string
- * The same schema types the values of a call the model writes as text, so both paths promise the model one contract
- */
-function toolInputSchema(t: InternalToolInfo): { type: 'object'; properties: Record<string, { description: string; type: 'string' }>; required?: string[] } {
-	const properties: Record<string, { description: string; type: 'string' }> = {};
-	const required: string[] = [];
-	for (const k of Object.keys(t.params)) {
-		const desc = t.params[k].description;
-		properties[k] = { description: desc, type: 'string' };
-		if (!desc.trimStart().toLowerCase().startsWith('optional')) {
-			required.push(k);
-		}
-	}
-	return { type: 'object', properties, ...(required.length > 0 ? { required } : {}) };
-}
-
 // InternalToolInfo map -> AI SDK ToolSet. Real tools have no `execute`: the
 // model's tool_call is surfaced via the stream and dispatched manually by
 // chatThreadService. The `invalid` pseudo-tool is the one exception — it
@@ -1334,7 +1318,7 @@ const convertToolsToAiSdkToolSet = (
 			if (!name) { continue; }
 			out[name] = tool({
 				description: t.description,
-				inputSchema: jsonSchema(toolInputSchema(t)),
+				inputSchema: jsonSchema(toolInputSchemaOf(t)),
 			});
 		}
 	}
@@ -1445,7 +1429,7 @@ export const sendViaAISdk = async (params: SendChatParams_Internal): Promise<voi
 	// `caps.maxTools` is the per-model tool budget from `.vibe/providers.json`. Undefined means
 	// no limit — a model without a declared budget must get exactly the list it got before.
 	const offeredTools = specialToolFormat ? availableTools(chatMode, mcpTools, { maxTools: caps.maxTools, codeMode: runtimeOptions?.codeMode, toolSearch: runtimeOptions?.toolSearch }) : undefined;
-	const offeredToolSchemas: OfferedToolSchemas = Object.fromEntries((offeredTools ?? []).filter(t => t.name).map(t => [t.name, toolInputSchema(t)]));
+	const offeredToolSchemas: OfferedToolSchemas = Object.fromEntries((offeredTools ?? []).filter(t => t.name).map(t => [t.name, toolInputSchemaOf(t)]));
 	// Native tools, yet the model may write its call into the text in its family's markup (a server without the
 	// family's parser, or a slip). Read for every such model unless its quirk turns it off
 	const readsTextToolCalls = !!specialToolFormat && Object.keys(offeredToolSchemas).length > 0 && quirks.toolCallsInText !== false;

@@ -395,11 +395,25 @@ prompts.ts       →  tools/index.ts, tools/_constants.ts
 
 ## [architecture] Порядок свойств в `parameters.properties` сохраняется
 
-**Контекст:** Provider-Verifier MiniMax ловит провайдеров, сортирующих `parameters.properties` по алфавиту. В VibeIDE схема инструмента собирается в `toolInputSchema` (`aiSdkAdapter.ts`) из `Object.keys(t.params)`, то есть в порядке определения параметра.
+**Контекст:** Provider-Verifier MiniMax ловит провайдеров, сортирующих `parameters.properties` по алфавиту. В VibeIDE схема инструмента собирается в `toolInputSchemaOf` (`common/prompt/toolInputSchema.ts`) из `Object.keys(t.params)`, то есть в порядке определения параметра.
 
 **Суть:** AI SDK получает объект схемы как есть; `JSON.stringify` и сериализатор OpenAI-compatible сохраняют порядок вставки для строковых ключей. Поэтому порядок на проводе совпадает с порядком в исходном `InternalToolInfo.params`. Сортировка ключей перед построением `properties` ломает этот порядок.
 
-**Применение:** регрессионный тест `aiSdkAdapter.test.ts` («провод OpenAI-compatible: порядок свойств в parameters.properties сохраняет порядок определения инструмента») проверяет `Object.keys(tool.function.parameters.properties)` на собранном теле запроса. Если очередная версия AI SDK или промежуточный слой начнёт сортировать свойства, тест упадёт. Вложённые схемы текущий публичный путь (`InternalToolInfo.params` — плоские строки) не поддерживает.
+**Применение:** регрессионный тест `aiSdkAdapter.test.ts` («провод OpenAI-compatible: порядок свойств в parameters.properties сохраняет порядок определения инструмента») проверяет `Object.keys(tool.function.parameters.properties)` на собранном теле запроса. Если очередная версия AI SDK или промежуточный слой начнёт сортировать свойства, тест упадёт. Вложённые схемы встроенный путь не объявляет: у параметра один тип, а массив — со своим типом элементов (см. раздел про MCP-массив ниже).
+
+---
+
+## [дефект→решение] MCP-массив приезжал модели строкой (2026-11-28)
+
+**Контекст:** `desk_create.links` — массив ссылок в схеме MCP-сервера. Вызов не проходил: сервер ждал массив, а получал строку с JSON внутри.
+
+**Суть:** схема инструмента объявляла каждый параметр `type: "string"` — иного не умел `InternalToolInfo.params` (`{ description }`). Дальше тип терялся дважды: `tools/call` уносил серверу строку, а канал, который пишет вызов текстом, типизирует значения по этой же схеме (`textToolCallFormats.ts`, `coerce`) и тоже давал строку. Исправить это разметкой было нельзя: тип объявляли мы, а не модель.
+
+Теперь объявление параметра — `{ description, type?, items? }` (`common/prompt/toolInputSchema.ts`): `_transformInputSchemaToParams` берёт `type` и `items.type` из схемы сервера, `toolInputSchemaOf` кладёт их в схему запроса, а `toolCallArgumentsOf` на границе `tools/call` оставляет массив массивом и разворачивает обратно строку с массивом внутри (так вызов приходит от канала, который типа не знал). Строка, которая в массив не разбирается, остаётся как есть: пустой массив вместо неё молча изменил бы смысл вызова.
+
+Остальные типы (`object` без `items`) по-прежнему объявляются строкой: их модель и раньше получала строкой, и переход на них — отдельная задача. Описание MCP-параметра сохранилось байт в байт: прежний разбор отдавал его через `JSON.stringify`, и менять это значило бы переписать описания всех MCP-инструментов разом (побочно: из-за кавычек в начале описания эвристика обязательности считает все MCP-параметры обязательными — так было и до правки).
+
+**Применение:** схему и аргументы не собирать второй раз на месте — только `common/prompt/toolInputSchema.ts`. Регрессия — `toolInputSchema.test.ts`: массив примитивов, массив объектов, `links: []`, массив с одной ссылкой, массив строкой и строка, которая массивом не является. Живьём с настоящим MCP-сервером не проверено (сервера `desk` на стенде нет): проверены схема запроса и разбор аргументов.
 
 ---
 
@@ -409,6 +423,7 @@ prompts.ts       →  tools/index.ts, tools/_constants.ts
 - [sendLLMMessage.impl.ts](../../../src/vs/workbench/contrib/vibeide/electron-main/llmMessage/sendLLMMessage.impl.ts) — legacy пути (Anthropic native, Gemini native, OpenAI native).
 - [extractGrammar.ts](../../../src/vs/workbench/contrib/vibeide/electron-main/llmMessage/extractGrammar.ts) — XML-парсер, alias-таблица, partial-tag detection.
 - [prompts.ts](../../../src/vs/workbench/contrib/vibeide/common/prompt/prompts.ts) — `systemToolsXMLPrompt`, `chat_systemMessage`, `InternalToolInfo`, re-export `builtinTools`.
+- [toolInputSchema.ts](../../../src/vs/workbench/contrib/vibeide/common/prompt/toolInputSchema.ts) — единственное место сборки схемы аргументов (`toolInputSchemaOf`) и разбора аргументов вызова (`toolCallArgumentsOf`); тип и `items` массива идут из схемы MCP-сервера.
 - [tools/index.ts](../../../src/vs/workbench/contrib/vibeide/common/prompt/tools/index.ts) — реестр всех встроенных тулов.
 - [tools/_helpers.ts](../../../src/vs/workbench/contrib/vibeide/common/prompt/tools/_helpers.ts) — `ToolDef<T>`, общие helpers.
 - [modelFamily.ts](../../../src/vs/workbench/contrib/vibeide/common/prompt/modelFamily.ts) — `detectModelFamily()` утилита.

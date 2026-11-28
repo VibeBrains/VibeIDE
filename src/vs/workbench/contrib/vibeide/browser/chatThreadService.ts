@@ -34,6 +34,7 @@ import type { ChatJournalAction } from '../common/chatJournal.js';
 import { availableTools, builtinTools, builtinToolNames, chat_userMessageContent, isABuiltinToolName } from '../common/prompt/prompts.js';
 import { loadedToolNamesOfMessages } from '../common/toolSearchConfiguration.js';
 import { TOOL_NAME_ALIASES, applyParamAliases, detectToolByParamShape } from '../common/prompt/toolAliases.js';
+import { toolCallArgumentsOf } from '../common/prompt/toolInputSchema.js';
 import { toolCallSignature, resolveAntiLoopThreshold, endsWithQuestion, looksLikeCompletionText, QUESTION_AUTO_CONTINUE_DEFAULT } from '../common/agentLoopHeuristics.js';
 import { decideTurnContinuation } from '../common/turnContinuation.js';
 import { IVibeImageCostService } from './vibeImageCostService.js';
@@ -4724,7 +4725,9 @@ Output ONLY the JSON, no other text. Start with { and end with }.`;
 					// the MCP server expects its raw, unprefixed name. Prefer originalName,
 					// fall back to the prefixed form for legacy tools without it.
 					toolName: mcpTool.originalName ?? toolName,
-					params: toolParams
+					// Аргументы уходят серверу в том виде, какой объявляет его схема: массив остаётся массивом,
+					// а строка с массивом внутри разворачивается обратно (common/prompt/toolInputSchema.ts)
+					params: toolCallArgumentsOf(mcpTool, toolParams as Record<string, unknown> | undefined)
 				})).result;
 			}
 

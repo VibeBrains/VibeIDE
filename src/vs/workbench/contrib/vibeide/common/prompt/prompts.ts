@@ -20,6 +20,7 @@ import { DIVIDER, FINAL, ORIGINAL, searchReplaceBlockTemplate, tripleTick } from
 import { resolveToolNameCollisions } from './toolNameCollisions.js';
 import { applyToolBudget } from './toolBudget.js';
 import { ToolSearchMode, TOOL_SEARCH_TOOL_NAME, deferredToolsPromptBlock, partitionToolsForDeferral } from './toolDeferral.js';
+import { IToolParamDeclaration } from './toolInputSchema.js';
 
 // Re-export shared leaf-constants for external callers that still import them
 // from `prompts.ts`. The canonical definitions live in `tools/_constants.ts`
@@ -110,8 +111,12 @@ ${tripleTick[1]}`;
 export type InternalToolInfo = {
 	name: string;
 	description: string;
+	/**
+	 * Объявление параметра живёт в `toolInputSchema.ts`: у MCP-инструмента в нём едет ещё тип значения,
+	 * без которого массив уезжает модели строкой
+	 */
 	params: {
-		[paramName: string]: { description: string };
+		[paramName: string]: IToolParamDeclaration;
 	};
 	// Only if the tool is from an MCP server
 	mcpServerName?: string;

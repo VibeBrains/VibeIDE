@@ -23,6 +23,7 @@ import { coerceFieldValue, ElicitationAnswer, ElicitationForm, McpInputAsk, root
 import { AcpMcpExportResult, buildAcpMcpServers } from '../common/acp/acpMcpExport.js';
 import { localize } from '../../../../nls.js';
 import { builtinTools, InternalToolInfo } from '../common/prompt/prompts.js';
+import { IToolParamDeclaration, ToolParamDeclarations, toolParamDeclarationOfProperty } from '../common/prompt/toolInputSchema.js';
 import { vibeLog } from '../common/vibeLog.js';
 import { URI } from '../../../../base/common/uri.js';
 import { Disposable, DisposableStore, MutableDisposable } from '../../../../base/common/lifecycle.js';
@@ -634,13 +635,13 @@ class MCPService extends Disposable implements IMCPService {
 		return allTools;
 	}
 
-	private _transformInputSchemaToParams(inputSchema?: { properties?: Record<string, unknown> }): { [paramName: string]: { description: string } } {
+	private _transformInputSchemaToParams(inputSchema?: { properties?: Record<string, unknown> }): ToolParamDeclarations {
 
 		// Check if inputSchema is valid
 		const properties = inputSchema?.properties;
 		if (!properties) { return {}; }
 
-		const params: { [paramName: string]: { description: string } } = {};
+		const params: { [paramName: string]: IToolParamDeclaration } = {};
 		Object.keys(properties).forEach(paramName => {
 			const propertyValues = properties[paramName];
 
@@ -650,11 +651,9 @@ class MCPService extends Disposable implements IMCPService {
 				return; // in forEach the return is equivalent to continue
 			}
 
-			// Add the parameter to the params object
-			const description = (propertyValues as { description?: unknown }).description;
-			params[paramName] = {
-				description: JSON.stringify(description || '', null, 2) || '',
-			};
+			// Объявление собирает общий модуль: он же собирает схему запроса и разбирает аргументы вызова,
+			// поэтому массив сервера остаётся массивом, а не строкой с JSON внутри
+			params[paramName] = toolParamDeclarationOfProperty(propertyValues);
 		});
 		return params;
 	}

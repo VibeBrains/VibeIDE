@@ -18,6 +18,7 @@ import { tooltipProps } from '../util/tooltipProps.js';
 import { CodespanLocationLink } from '../../../../common/chatThreadServiceTypes.js';
 import { getRelative, voidOpenFileFn } from '../sidebar-tsx/SidebarChat.js';
 import { presentInlineCodePath } from '../../../../common/inlineCodePathPresentation.js';
+import { presentCodeBlockPath } from '../../../../common/codeBlockPathPresentation.js';
 import { chatMarkdownRenderS } from '../vibe-settings-tsx/vibeSettingsRu.js';
 
 
@@ -287,17 +288,24 @@ const RenderToken = ({ token, inPTag, codeURI, chatMessageLocation, tokenIdx, ..
 
 	if (t.type === 'code') {
 		const [firstLine, remainingContents] = separateOutFirstLine(t.text);
+		// A block may open with the path of the file it is about. That path is also text the user
+		// must see: it used to be taken as the block's address and dropped from the contents, and a
+		// block holding nothing but a path vanished whole. The address stays (it picks the language
+		// and the file Apply writes to) while the block keeps everything that was written.
 		const firstLineIsURI = isValidUri(firstLine) && !codeURI;
-		let contents = firstLineIsURI ? (remainingContents?.trimStart() || '') : t.text; // exclude first-line URI from contents
+		const presentation = presentCodeBlockPath(t.text, firstLine, remainingContents, firstLineIsURI);
+		let displayText = presentation.displayText;
+		// The code alone is what Apply writes: a path line names the file, it is not part of it
+		let codeText = presentation.codeText;
 
-		if (!contents) {return null;}
+		if (!displayText) {return null;}
 
 		// Redact secrets in code block contents
 		const secretDetectionService = accessor.get('ISecretDetectionService');
 		const config = secretDetectionService.getConfig();
 		if (config.enabled) {
-			const detection = secretDetectionService.detectSecrets(contents);
-			contents = detection.redactedText;
+			displayText = secretDetectionService.detectSecrets(displayText).redactedText;
+			codeText = presentation.pathIsSeparate ? secretDetectionService.detectSecrets(codeText).redactedText : displayText;
 		}
 
 		// figure out langauge and URI
@@ -317,11 +325,12 @@ const RenderToken = ({ token, inPTag, codeURI, chatMessageLocation, tokenIdx, ..
 			language = convertToVscodeLang(languageService, t.lang); // convert markdown language to language that vscode recognizes (eg markdown doesn't know bash but it does know shell)
 		}
 		else { // no language provided - fallback - get lang from the uri and contents
-			language = detectLanguage(languageService, { uri, fileContents: contents });
+			language = detectLanguage(languageService, { uri, fileContents: codeText });
 		}
 
 		if (options.isApplyEnabled && chatMessageLocation) {
-			const isCodeblockClosed = t.raw.trimEnd().endsWith('```'); // user should only be able to Apply when the code has been closed (t.raw ends with '```')
+			// A block closed but holding only the path has nothing to write: the button would blank the file
+			const isCodeblockClosed = t.raw.trimEnd().endsWith('```') && codeText.trim().length > 0;
 
 			const applyBoxId = getApplyBoxId({
 				threadId: chatMessageLocation.threadId,
@@ -331,19 +340,19 @@ const RenderToken = ({ token, inPTag, codeURI, chatMessageLocation, tokenIdx, ..
 			return <BlockCodeApplyWrapper
 				canApply={isCodeblockClosed}
 				applyBoxId={applyBoxId}
-				codeStr={contents}
+				codeStr={codeText}
 				language={language}
 				uri={uri || 'current'}
 			>
 				<BlockCode
-					initValue={contents.trimEnd()} // \n\n adds a permanent newline which creates a flash
+					initValue={displayText.trimEnd()} // \n\n adds a permanent newline which creates a flash
 					language={language}
 				/>
 			</BlockCodeApplyWrapper>;
 		}
 
 		return <BlockCode
-			initValue={contents}
+			initValue={displayText}
 			language={language}
 		/>;
 	}
