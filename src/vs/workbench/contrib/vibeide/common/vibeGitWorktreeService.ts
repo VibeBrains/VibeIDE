@@ -18,6 +18,7 @@ import { AGENT_BRANCH_PREFIX, parseWorktreeList, worktreeBranchName, worktreeRel
 import { DEFAULT_WORKTREE_INCLUDE_FILES, DEFAULT_WORKTREE_LINK_FOLDERS, IWorktreeIncludeOptions, readPatternList, readWorktreeLinkMode, WORKTREE_INCLUDE_SETTING } from './worktreeIncludePolicy.js';
 import { readWorktreeBaseMode, WORKTREE_BASE_SETTING } from './worktreeBasePolicy.js';
 import { IWorktreeSlotOptions, readSlotOptions, WORKTREE_SLOT_SETTING, worktreeSlotEnv } from './worktreeSlots.js';
+import type { WorktreeApplyJournalState, WorktreeApplyRecoveryOutcome } from './worktreeApplyJournal.js';
 
 /**
  * Чем кончилась фиксация работы роли в её ветке.
@@ -73,6 +74,30 @@ export interface IVibeGitWorktreeService {
 	 * Конфликт обычного слияния, как и прежде, — исключение
 	 */
 	mergeWorktree(worktreeId: string): Promise<WorktreeFinishResult>;
+
+	/**
+	 * Что осталось от прерванного переноса работы роли в папку проекта. Никогда не бросает.
+	 *
+	 * Перенос идёт по живой папке серией удалений и записей, и падение посреди серии оставляло бы
+	 * часть работы без следа о второй половине. Поэтому перед первой правкой на диск ложится журнал
+	 * в метаданные git (`.git/vibe/worktree-apply.json`), а прогресс пишется после каждого шага.
+	 */
+	pendingApply(): Promise<WorktreeApplyJournalState>;
+
+	/**
+	 * Докатить прерванный перенос ровно до целевого дерева.
+	 *
+	 * Идемпотентно; прерванного переноса нет — `none`. Дерево и ветку после этого убирает обычное
+	 * «Влить в проект»: переносить уже нечего, и оно скажет «переносить было нечего».
+	 */
+	recoverPendingApply(): Promise<WorktreeApplyRecoveryOutcome>;
+
+	/**
+	 * Откатить прерванный перенос: затронутые им файлы возвращаются к состоянию до него.
+	 *
+	 * Необратимо для правок, сделанных в этих файлах после сбоя, поэтому спрашивается у человека.
+	 */
+	abandonPendingApply(): Promise<WorktreeApplyRecoveryOutcome>;
 
 	/**
 	 * Отказаться от работы роли: снести дерево и его ветку вместе с невлитыми коммитами.
@@ -264,12 +289,56 @@ class VibeGitWorktreeService extends Disposable implements IVibeGitWorktreeServi
 		}
 	}
 
+	/** Папка репозитория, без которой доводить перенос нечего. */
+	private _applyRepoPath(): string {
+		const repoPath = this._repoPath();
+		if (!repoPath) {
+			throw new Error('Нет открытой папки проекта — доводить перенос негде');
+		}
+		return repoPath;
+	}
+
+	async pendingApply(): Promise<WorktreeApplyJournalState> {
+		const repoPath = this._repoPath();
+		if (!repoPath) {
+			return { kind: 'none' };
+		}
+		return this._scm.readWorktreeApplyJournal(repoPath);
+	}
+
+	async recoverPendingApply(): Promise<WorktreeApplyRecoveryOutcome> {
+		const repoPath = this._applyRepoPath();
+		// Тот же мьютекс, что у переноса: докатка пишет в ту же живую папку
+		const outcome = await this._checkpointCoordinator.runExclusive({ op: 'worktree:apply:recover', holderLabel: 'apply' }, () => this._scm.recoverWorktreeApply(repoPath));
+		if (outcome.kind === 'completed') {
+			vibeLog.info('Worktree', `Перенос работы ${outcome.branch} докачен: путей ${outcome.applied}`);
+		}
+		return outcome;
+	}
+
+	async abandonPendingApply(): Promise<WorktreeApplyRecoveryOutcome> {
+		const repoPath = this._applyRepoPath();
+		const outcome = await this._checkpointCoordinator.runExclusive({ op: 'worktree:apply:abandon', holderLabel: 'apply' }, () => this._scm.abandonWorktreeApply(repoPath));
+		if (outcome.kind === 'abandoned') {
+			vibeLog.info('Worktree', `Перенос работы ${outcome.branch} откачен: путей ${outcome.restored}`);
+		}
+		return outcome;
+	}
+
 	async mergeWorktree(worktreeId: string): Promise<WorktreeFinishResult> {
 		return await this._checkpointCoordinator.runExclusive({ op: 'worktree:merge', holderLabel: worktreeId }, async (): Promise<WorktreeFinishResult> => {
 			const wt = await this._resolveWorktree(worktreeId);
 			const repoPath = this._repoPath();
 			if (!wt || !repoPath) {
 				throw new Error(`Дерево ${worktreeId} не найдено — вливать нечего`);
+			}
+			// Незавершённый перенос — замок репозитория: новый поверх него не пойдёт и молча не перезапишет его
+			const pending = await this._scm.readWorktreeApplyJournal(repoPath);
+			if (pending.kind === 'pending') {
+				throw new Error(`В папке проекта не доведён перенос работы ${pending.pending.branch} (${pending.pending.applied} из ${pending.pending.total} путей) — сначала докатите или откатите его командой «Деревья агентов»`);
+			}
+			if (pending.kind === 'broken') {
+				throw new Error(`Журнал переноса работы в папку испорчен (${pending.path}) — новый перенос поверх него не делается: резерв держат ссылки refs/vibe/worktree-apply/*`);
 			}
 			// Порядок важен: сначала перенос работы. Конфликт — это остановка с сохранённым деревом, а не
 			// потеря работы: удали мы дерево первым, чинить конфликт было бы уже нечем.

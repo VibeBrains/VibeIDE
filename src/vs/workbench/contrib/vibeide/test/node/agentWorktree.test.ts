@@ -5,10 +5,11 @@
 
 import * as assert from 'assert';
 import { execFile as execFileCallback } from 'child_process';
-import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, rmdir, symlink, unlink, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { promisify } from 'util';
 import { join } from '../../../../../base/common/path.js';
+import { isWindows } from '../../../../../base/common/platform.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 // The service is plain Node — git through `execFile` — so the Node runner is where it actually runs.
 // eslint-disable-next-line local/code-layering, local/code-import-patterns
@@ -204,5 +205,270 @@ suite('VibeideSCMService — дерево роли от рабочей папк�
 			left: '',
 		});
 		await scm.removeWorktree(root, created.path, true);
+	});
+
+	/**
+	 * Журнал переноса: сбой посреди серии `rm` и `checkout-index` не оставляет папку наполовину
+	 * записанной без следа о второй половине. Точка сбоя — наблюдатель шага, узкий и явный.
+	 */
+	test('журнал: сбой до первой записи, повторный перенос не начинается, recover докатывает', async function () {
+		this.timeout(60_000);
+		const scm = store.add(new VibeideSCMService());
+		const { created } = await startFromDirtyFolder(scm, 'none');
+		await put(join(created.path, 'src/b.ts'), 'b role\n');
+		await scm.commitWorktree(created.path, 'роль');
+
+		// Обрыв ровно там, где до первой правки папки: журнал на диске, содержимое прежнее
+		const crashing = store.add(new VibeideSCMService({
+			onWorktreeApplyStep: step => {
+				if (step.phase === 'journal') {
+					throw new Error('сбой до записи');
+				}
+			},
+		}));
+		const interrupted = await crashing.finishWorktreeBranch(root, BRANCH).then(() => 'resolved', () => 'rejected');
+		const stopped = await scm.readWorktreeApplyJournal(root);
+		const folderAfterCrash = { b: await read(join(root, 'src/b.ts')), userEdit: await read(join(root, 'src/a.ts')) };
+		const refsWhileStopped = (await git('for-each-ref', '--format=%(refname)', 'refs/vibe/worktree-apply')).split('\n').filter(Boolean).length;
+		// Обычный новый перенос незавершённый журнал не перезаписывает
+		const second = await scm.finishWorktreeBranch(root, BRANCH).then(() => 'resolved', () => 'rejected');
+
+		const recovered = await scm.recoverWorktreeApply(root);
+		const again = await scm.recoverWorktreeApply(root);
+		assert.deepStrictEqual({
+			interrupted,
+			stopped: stopped.kind === 'pending' ? { branch: stopped.pending.branch, state: stopped.pending.state, applied: stopped.pending.applied, total: stopped.pending.total } : stopped.kind,
+			folderAfterCrash,
+			refsWhileStopped,
+			second,
+			recovered,
+			again,
+			after: { b: await read(join(root, 'src/b.ts')), userEdit: await read(join(root, 'src/a.ts')), userNewFile: await read(join(root, 'src/new.ts')) },
+			journalAfter: (await scm.readWorktreeApplyJournal(root)).kind,
+			refsAfter: await git('for-each-ref', '--format=%(refname)', 'refs/vibe/worktree-apply'),
+		}, {
+			interrupted: 'rejected',
+			stopped: { branch: BRANCH, state: 'applying', applied: 0, total: 1 },
+			folderAfterCrash: { b: 'b1\n', userEdit: 'a2 user\n' },
+			// Резерв и цель закреплены ссылками: иначе `git gc` унёс бы то, чем восстанавливать
+			refsWhileStopped: 2,
+			second: 'rejected',
+			recovered: { kind: 'completed', branch: BRANCH, applied: 1 },
+			again: { kind: 'none' },
+			after: { b: 'b role\n', userEdit: 'a2 user\n', userNewFile: 'user new\n' },
+			journalAfter: 'none',
+			refsAfter: '',
+		});
+		await scm.removeWorktree(root, created.path, true);
+		await scm.deleteBranch(root, BRANCH, true);
+	});
+
+	test('журнал: сбой после удаления — recover докатывает ровно цель, прогресс durable', async function () {
+		this.timeout(60_000);
+		const scm = store.add(new VibeideSCMService());
+		const { created } = await startFromDirtyFolder(scm, 'none');
+		await put(join(created.path, 'src/b.ts'), 'b role\n');
+		await put(join(created.path, 'src/c.ts'), 'c role\n');
+		await rm(join(created.path, 'src/new.ts'));
+		await scm.commitWorktree(created.path, 'роль');
+
+		const crashing = store.add(new VibeideSCMService({
+			onWorktreeApplyStep: step => {
+				if (step.phase === 'deletions') {
+					throw new Error('сбой после удаления');
+				}
+			},
+		}));
+		const interrupted = await crashing.finishWorktreeBranch(root, BRANCH).then(() => 'resolved', () => 'rejected');
+		const stopped = await scm.readWorktreeApplyJournal(root);
+		const afterDeletion = { deleted: await read(join(root, 'src/new.ts')), b: await read(join(root, 'src/b.ts')), c: await read(join(root, 'src/c.ts')) };
+		const recovered = await scm.recoverWorktreeApply(root);
+		assert.deepStrictEqual({
+			interrupted,
+			stopped: stopped.kind === 'pending' ? { applied: stopped.pending.applied, total: stopped.pending.total } : stopped.kind,
+			afterDeletion,
+			recovered,
+			after: { deleted: await read(join(root, 'src/new.ts')), b: await read(join(root, 'src/b.ts')), c: await read(join(root, 'src/c.ts')), userEdit: await read(join(root, 'src/a.ts')) },
+			journalAfter: (await scm.readWorktreeApplyJournal(root)).kind,
+		}, {
+			interrupted: 'rejected',
+			stopped: { applied: 1, total: 3 },
+			// Удаление уже сделано и записано в журнал, остальное ещё нет
+			afterDeletion: { deleted: undefined, b: 'b1\n', c: undefined },
+			recovered: { kind: 'completed', branch: BRANCH, applied: 3 },
+			after: { deleted: undefined, b: 'b role\n', c: 'c role\n', userEdit: 'a2 user\n' },
+			journalAfter: 'none',
+		});
+		await scm.removeWorktree(root, created.path, true);
+		await scm.deleteBranch(root, BRANCH, true);
+	});
+
+	test('журнал: сбой посреди набора файлов — recover дописывает остаток, повтор ничего не портит', async function () {
+		this.timeout(120_000);
+		const scm = store.add(new VibeideSCMService());
+		const { created } = await startFromDirtyFolder(scm, 'none');
+		const files = Array.from({ length: 90 }, (_, index) => `src/bulk/${index}.ts`);
+		for (const file of files) {
+			await put(join(created.path, file), 'role\n');
+		}
+		await scm.commitWorktree(created.path, 'роль');
+
+		let writtenSteps = 0;
+		const crashing = store.add(new VibeideSCMService({
+			onWorktreeApplyStep: step => {
+				if (step.phase === 'write' && ++writtenSteps === 1) {
+					throw new Error('сбой посреди набора файлов');
+				}
+			},
+		}));
+		const interrupted = await crashing.finishWorktreeBranch(root, BRANCH).then(() => 'resolved', () => 'rejected');
+		const stopped = await scm.readWorktreeApplyJournal(root);
+		const countWritten = async () => (await Promise.all(files.map(file => read(join(root, file))))).filter(text => text === 'role\n').length;
+		const writtenAfterCrash = await countWritten();
+		const recovered = await scm.recoverWorktreeApply(root);
+		const writtenAfterRecover = await countWritten();
+		assert.deepStrictEqual({
+			interrupted,
+			stopped: stopped.kind === 'pending' ? { applied: stopped.pending.applied, total: stopped.pending.total } : stopped.kind,
+			writtenAfterCrash,
+			recovered,
+			writtenAfterRecover,
+			journalAfter: (await scm.readWorktreeApplyJournal(root)).kind,
+		}, {
+			interrupted: 'rejected',
+			stopped: { applied: 64, total: 90 },
+			// Шаг переноса — 64 пути: до сбоя успел ровно один шаг
+			writtenAfterCrash: 64,
+			recovered: { kind: 'completed', branch: BRANCH, applied: 90 },
+			writtenAfterRecover: 90,
+			journalAfter: 'none',
+		});
+		await scm.removeWorktree(root, created.path, true);
+		await scm.deleteBranch(root, BRANCH, true);
+	});
+
+	test('журнал: abandon возвращает папку к состоянию до переноса и повторяется без следствий', async function () {
+		this.timeout(60_000);
+		const scm = store.add(new VibeideSCMService());
+		const { created } = await startFromDirtyFolder(scm, 'none');
+		await put(join(created.path, 'src/b.ts'), 'b role\n');
+		await put(join(created.path, 'src/c.ts'), 'c role\n');
+		await rm(join(created.path, 'src/new.ts'));
+		await scm.commitWorktree(created.path, 'роль');
+
+		const crashing = store.add(new VibeideSCMService({
+			onWorktreeApplyStep: step => {
+				if (step.phase === 'deletions') {
+					throw new Error('сбой после удаления');
+				}
+			},
+		}));
+		await crashing.finishWorktreeBranch(root, BRANCH).then(() => 'resolved', () => 'rejected');
+		const abandoned = await scm.abandonWorktreeApply(root);
+		const again = await scm.abandonWorktreeApply(root);
+		assert.deepStrictEqual({
+			abandoned,
+			again,
+			restored: {
+				b: await read(join(root, 'src/b.ts')),
+				userEdit: await read(join(root, 'src/a.ts')),
+				userNewFile: await read(join(root, 'src/new.ts')),
+				roleFile: await read(join(root, 'src/c.ts')),
+			},
+			journalAfter: (await scm.readWorktreeApplyJournal(root)).kind,
+			refsAfter: await git('for-each-ref', '--format=%(refname)', 'refs/vibe/worktree-apply'),
+			// Работа роли осталась в ветке: откат возвращает папку, а не выбрасывает работу
+			branchTip: (await git('show', '--name-only', '--format=', BRANCH)).split('\n').filter(Boolean),
+		}, {
+			abandoned: { kind: 'abandoned', branch: BRANCH, restored: 3 },
+			again: { kind: 'none' },
+			restored: { b: 'b1\n', userEdit: 'a2 user\n', userNewFile: 'user new\n', roleFile: undefined },
+			journalAfter: 'none',
+			refsAfter: '',
+			branchTip: ['src/b.ts', 'src/c.ts', 'src/new.ts'],
+		});
+	});
+
+	test('журнал: ошибка удаления не считается прогрессом и оставляет перенос восстановимым', async function () {
+		this.timeout(60_000);
+		const scm = store.add(new VibeideSCMService());
+		const { created } = await startFromDirtyFolder(scm, 'none');
+		await rm(join(created.path, 'src/new.ts'));
+		await scm.commitWorktree(created.path, 'роль');
+		const crashing = store.add(new VibeideSCMService({
+			onWorktreeApplyStep: step => {
+				if (step.phase === 'journal') {
+					throw new Error('сбой до удаления');
+				}
+			},
+		}));
+		await crashing.finishWorktreeBranch(root, BRANCH).then(() => 'resolved', () => 'rejected');
+
+		// На месте удаляемого файла оказался непустой каталог: rm без recursive обязан остановиться,
+		// а не отметить путь применённым и закрыть журнал.
+		await rm(join(root, 'src/new.ts'));
+		await put(join(root, 'src/new.ts/keep.txt'), 'не терять\n');
+		const failed = await scm.recoverWorktreeApply(root).then(() => 'resolved', () => 'rejected');
+		const stopped = await scm.readWorktreeApplyJournal(root);
+		assert.deepStrictEqual({
+			failed,
+			stopped: stopped.kind === 'pending' ? { applied: stopped.pending.applied, total: stopped.pending.total } : stopped.kind,
+			kept: await read(join(root, 'src/new.ts/keep.txt')),
+		}, {
+			failed: 'rejected',
+			stopped: { applied: 0, total: 1 },
+			kept: 'не терять\n',
+		});
+
+		await rm(join(root, 'src/new.ts'), { recursive: true, force: true });
+		assert.deepStrictEqual(await scm.recoverWorktreeApply(root), { kind: 'completed', branch: BRANCH, applied: 1 });
+		assert.strictEqual((await scm.readWorktreeApplyJournal(root)).kind, 'none');
+		await scm.removeWorktree(root, created.path, true);
+		await scm.deleteBranch(root, BRANCH, true);
+	});
+
+	test('журнал: recover не пишет сквозь ссылку — путь, ставший ссылкой, отклоняется', async function () {
+		this.timeout(60_000);
+		const scm = store.add(new VibeideSCMService());
+		const { created } = await startFromDirtyFolder(scm, 'none');
+		await put(join(created.path, 'src/b.ts'), 'b role\n');
+		await scm.commitWorktree(created.path, 'роль');
+		const crashing = store.add(new VibeideSCMService({
+			onWorktreeApplyStep: step => {
+				if (step.phase === 'journal') {
+					throw new Error('сбой до записи');
+				}
+			},
+		}));
+		await crashing.finishWorktreeBranch(root, BRANCH).then(() => 'resolved', () => 'rejected');
+
+		// Папка src заменена ссылкой наружу: докатка обязана отказаться, а не писать мимо проекта
+		const outside = await realpath(await mkdtemp(join(tmpdir(), 'vibe-outside-')));
+		await rm(join(root, 'src'), { recursive: true, force: true });
+		await symlink(outside, join(root, 'src'), isWindows ? 'junction' : 'dir');
+		const refusal = await scm.recoverWorktreeApply(root).then(() => 'resolved', (error: unknown) => error instanceof Error && error.message.includes('ссылка') ? 'refused' : `other: ${String(error)}`);
+		const journalWhileRefused = (await scm.readWorktreeApplyJournal(root)).kind;
+		const outsideUntouched = await read(join(outside, 'b.ts'));
+
+		// Ссылка снята, папка возвращена — откат идёт по путям журнала и закрывает его
+		await unlink(join(root, 'src')).catch(async () => { await rmdir(join(root, 'src')); });
+		await mkdir(join(root, 'src'), { recursive: true });
+		const abandoned = await scm.abandonWorktreeApply(root);
+		assert.deepStrictEqual({
+			refusal,
+			journalWhileRefused,
+			outsideUntouched,
+			abandoned,
+			journalAfter: (await scm.readWorktreeApplyJournal(root)).kind,
+			outsideStillEmpty: await read(join(outside, 'src/b.ts')),
+		}, {
+			refusal: 'refused',
+			journalWhileRefused: 'pending',
+			outsideUntouched: undefined,
+			abandoned: { kind: 'abandoned', branch: BRANCH, restored: 1 },
+			journalAfter: 'none',
+			outsideStillEmpty: undefined,
+		});
+		await rm(outside, { recursive: true, force: true });
 	});
 });

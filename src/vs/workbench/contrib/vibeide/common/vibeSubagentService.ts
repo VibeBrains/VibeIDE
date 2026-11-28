@@ -842,8 +842,11 @@ export class VibeSubagentService extends Disposable implements IVibeSubagentServ
 			}
 		} catch (e) {
 			// Конфликт слияния — не потеря: дерево и ветка остаются, чинить есть чем.
-			this._log.error(`[VibeSubagent] ${entry.id} — слияние ${worktree.branch} не прошло: ${e instanceof Error ? e.message : String(e)}`);
-			return { note: `\n\nСлить ветку ${worktree.branch} не удалось (вероятен конфликт) — работа зафиксирована в ней, дерево ${worktree.path} на месте.`, committed: true, merged: false };
+			// Причина называется дословно: незавершённый перенос в папку — не конфликт, и совет «чините конфликт»
+			// отправил бы человека не туда, где лежит настоящая причина
+			const reason = e instanceof Error ? e.message : String(e);
+			this._log.error(`[VibeSubagent] ${entry.id} — слияние ${worktree.branch} не прошло: ${reason}`);
+			return { note: `\n\nСлить ветку ${worktree.branch} не удалось: ${reason}. Работа зафиксирована в ней, дерево ${worktree.path} на месте.`, committed: true, merged: false };
 		}
 	}
 

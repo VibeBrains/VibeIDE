@@ -8,7 +8,7 @@ import { promisify } from 'util';
 import { exec as _exec, execFile as _execFile } from 'child_process';
 import { tmpdir } from 'os';
 import { basename, dirname, isAbsolute, join, join as pathJoin } from 'path';
-import { copyFile, lstat, mkdir, readFile, rm, rmdir, symlink, unlink, writeFile } from 'fs/promises';
+import { copyFile, lstat, mkdir, readFile, rename, rm, rmdir, stat, symlink, unlink, writeFile } from 'fs/promises';
 import { cp } from '@vscode/fs-copyfile';
 import { Disposable } from '../../../../base/common/lifecycle.js';
 import { isWindows } from '../../../../base/common/platform.js';
@@ -16,6 +16,7 @@ import { generateUuid } from '../../../../base/common/uuid.js';
 import { ChangeRange, IAddedWorktree, IAddWorktreeOptions, IChangedFile, IChangeSet, IVibeideSCMService, IWorkspaceSnapshotRestorePlan, WorktreeFinishResult } from '../common/vibeideSCMTypes.js';
 import { isSnapshotTreeId, parsePathList, parsePinnedSnapshots, planSnapshotRestore, selectStaleSnapshotRefs, shouldReuseSnapshot, snapshotCommitMessage, snapshotIdentity, SnapshotCommitMeta, SNAPSHOT_ARGV } from '../common/workspaceSnapshotPolicy.js';
 import { CHANGES_ARGV, chunkChangedFiles, isSafeBranchName, parseNameStatusZ, parsePipelineRunRefs, pathspecOf, pipelineSnapshotMessage, pipelineSnapshotRef, selectStaleRunRefs, splitPatchSections } from '../common/workspaceChangesPolicy.js';
+import { applySourceTree, isSafeWorktreeApplyPath, parseWorktreeApplyJournal, pendingOfWorktreeApply, selectApplyRemovals, selectApplyWrites, serializeWorktreeApplyJournal, WORKTREE_APPLY_ARGV, WORKTREE_APPLY_FROM_MESSAGE, WORKTREE_APPLY_JOURNAL_DIR, WORKTREE_APPLY_JOURNAL_FILE, WORKTREE_APPLY_JOURNAL_VERSION, WORKTREE_APPLY_OPERATION, WORKTREE_APPLY_PATHS_PER_STEP, WORKTREE_APPLY_REF_PREFIX, WORKTREE_APPLY_TARGET_MESSAGE, worktreeApplyRef, type WorktreeApplyDirection, type WorktreeApplyJournal, type WorktreeApplyJournalState, type WorktreeApplyRecoveryOutcome, type WorktreeApplyState, type WorktreeApplyStepObserver } from '../common/worktreeApplyJournal.js';
 import { folderExcludeLine, IWorktreeIncludeOptions, linkExcludeLine, LINKED_PATHS_FILE, parseNulList, selectIncludeFiles, selectLinkFolders, WORKTREE_INCLUDE_ARGV } from '../common/worktreeIncludePolicy.js';
 import { decideWorktreeBase, decideWorktreeFinish, parseMergeTreeZ, selectOrphanBasePins, WORKTREE_BASE_ARGV } from '../common/worktreeBasePolicy.js';
 import { parseWorktreeList } from '../common/worktreeNaming.js';
@@ -361,11 +362,68 @@ const writeWorkingTree = async (root: string): Promise<string | undefined> => {
 	return isSnapshotTreeId(tree) ? tree.trim() : undefined;
 };
 
+/** Код ошибки файловой системы: `ENOENT` — файла нет, `EEXIST` — файл уже создан кем-то другим. */
+const fileErrorCode = (error: unknown): unknown => (error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined);
+
+/**
+ * Где лежит журнал переноса: в служебном каталоге git проекта.
+ *
+ * Не в папке кода: там его увидел бы `git status`, унёс бы коммит, а роль, работающая в дереве, могла
+ * бы принять его за файл проекта. Метаданные git уезжают вместе с репозиторием и переживают процесс.
+ */
+const worktreeApplyJournalPath = async (root: string): Promise<string> => {
+	const reported = await gitArgv(WORKTREE_APPLY_ARGV.gitDir, root);
+	if (!reported) {
+		throw new Error('git не назвал служебный каталог — журнал переноса вести негде');
+	}
+	const gitDir = isAbsolute(reported) ? reported : join(root, reported);
+	// stat, а не lstat: `.git` бывает ссылкой, и это всё равно метаданные самого проекта
+	const entry = await stat(gitDir).catch(() => undefined);
+	if (!entry?.isDirectory()) {
+		throw new Error(`Служебный каталог git не найден: ${gitDir}`);
+	}
+	return join(gitDir, WORKTREE_APPLY_JOURNAL_DIR, WORKTREE_APPLY_JOURNAL_FILE);
+};
+
+/** Что нашлось в файле журнала. `broken` — файл есть, но не наш или испорчен: это не «журнала нет». */
+type WorktreeApplyJournalRead =
+	| { readonly kind: 'none' }
+	| { readonly kind: 'journal'; readonly journal: WorktreeApplyJournal }
+	| { readonly kind: 'broken' };
+
+const readWorktreeApplyJournalFile = async (journalPath: string): Promise<WorktreeApplyJournalRead> => {
+	let text: string;
+	try {
+		text = await readFile(journalPath, 'utf8');
+	} catch (error) {
+		if (fileErrorCode(error) === 'ENOENT') {
+			return { kind: 'none' };
+		}
+		return { kind: 'broken' };
+	}
+	const journal = parseWorktreeApplyJournal(text);
+	return journal ? { kind: 'journal', journal } : { kind: 'broken' };
+};
+
+/** Точки, которые тесты подменяют, чтобы смоделировать сбой посреди переноса. */
+export interface IVibeideSCMHooks {
+	/**
+	 * Наблюдатель шага переноса — вызывается, когда шаг уже записан в журнал.
+	 *
+	 * Это и есть узкая точка инъекции сбоя: брошенное здесь исключение обрывает перенос ровно так же,
+	 * как это сделал бы упавший процесс, — журнал на диске, папка в состоянии этого шага.
+	 */
+	readonly onWorktreeApplyStep?: WorktreeApplyStepObserver;
+}
+
 export class VibeideSCMService extends Disposable implements IVibeideSCMService {
 	readonly _serviceBrand: undefined;
 
-	constructor() {
+	private readonly _onWorktreeApplyStep?: WorktreeApplyStepObserver;
+
+	constructor(hooks: IVibeideSCMHooks = {}) {
 		super();
+		this._onWorktreeApplyStep = hooks.onWorktreeApplyStep;
 	}
 
 	async gitStat(path: string): Promise<string> {
@@ -539,9 +597,71 @@ export class VibeideSCMService extends Disposable implements IVibeideSCMService 
 			if (await writeWorkingTree(root) !== folderTree) {
 				continue;
 			}
-			return { kind: 'applied', files: await this._writeTreeIntoFolder(root, folderTree, target) };
+			return { kind: 'applied', files: await this._applyTreeIntoFolder(root, branch, folderTree, target) };
 		}
 		throw new Error('Папка проекта менялась всё время, пока переносилась работа роли — перенос не сделан, ветка и дерево на месте');
+	}
+
+	async readWorktreeApplyJournal(path: string): Promise<WorktreeApplyJournalState> {
+		try {
+			const root = await gitArgv(SNAPSHOT_ARGV.repoRoot, path);
+			const journalPath = await worktreeApplyJournalPath(root);
+			const read = await readWorktreeApplyJournalFile(journalPath);
+			if (read.kind === 'none') {
+				return { kind: 'none' };
+			}
+			if (read.kind === 'broken') {
+				return { kind: 'broken', path: journalPath };
+			}
+			return { kind: 'pending', pending: pendingOfWorktreeApply(read.journal) };
+		} catch {
+			// Ни репозитория, ни служебного каталога — журнала переноса тут быть не может
+			return { kind: 'none' };
+		}
+	}
+
+	async recoverWorktreeApply(path: string): Promise<WorktreeApplyRecoveryOutcome> {
+		return this._driveStoppedWorktreeApply(path, 'forward');
+	}
+
+	async abandonWorktreeApply(path: string): Promise<WorktreeApplyRecoveryOutcome> {
+		return this._driveStoppedWorktreeApply(path, 'back');
+	}
+
+	/**
+	 * Довести прерванный перенос до одной из сторон журнала: вперёд — до цели, назад — до состояния до него
+	 *
+	 * Обе стороны читают содержимое из объекта git, поэтому повтор после нового сбоя продолжает с того же места:
+	 * тот же файл из того же дерева — тот же файл. Настоящая атомарность файловой системы не нужна.
+	 */
+	private async _driveStoppedWorktreeApply(path: string, direction: WorktreeApplyDirection): Promise<WorktreeApplyRecoveryOutcome> {
+		const root = await gitArgv(SNAPSHOT_ARGV.repoRoot, path);
+		const journalPath = await worktreeApplyJournalPath(root);
+		const read = await readWorktreeApplyJournalFile(journalPath);
+		if (read.kind === 'none') {
+			return { kind: 'none' };
+		}
+		if (read.kind === 'broken') {
+			throw new Error(`Журнал переноса ${journalPath} испорчен — доводить его вслепую нельзя. Состояние папки до переноса держат ссылки ${WORKTREE_APPLY_REF_PREFIX}/*: их видно через git for-each-ref, содержимое — через git show.`);
+		}
+		const journal = read.journal;
+		await this._assertSafeApplyTargets(root, journal.changes);
+		await this._assertApplyTrees(root, journal);
+		// Прогресс снят в направлении прошлой работы: в том же — продолжаем, в обратном — начинаем счёт заново
+		const state: WorktreeApplyState = direction === 'forward' ? 'recovering' : 'abandoning';
+		const continues = direction === 'forward' ? journal.state !== 'abandoning' : journal.state === 'abandoning';
+		const started: WorktreeApplyJournal = {
+			...journal,
+			state,
+			appliedPaths: continues ? journal.appliedPaths : [],
+			updatedAt: Date.now(),
+		};
+		await this._writeWorktreeApplyJournal(journalPath, started);
+		const done = await this._driveWorktreeApply(root, journalPath, started, direction);
+		await this._closeWorktreeApplyJournal(root, journalPath, journal.branch);
+		return direction === 'forward'
+			? { kind: 'completed', branch: journal.branch, applied: done.appliedPaths.length }
+			: { kind: 'abandoned', branch: journal.branch, restored: done.appliedPaths.length };
 	}
 
 	/**
@@ -550,23 +670,188 @@ export class VibeideSCMService extends Disposable implements IVibeideSCMService 
 	 * Не `restoreWorkspaceSnapshot`: тот переписывает каждый файл проекта, а здесь папка живая — переписанный
 	 * без нужды файл будит наблюдателей и сборку и может накрыть правку, сделанную в эту секунду
 	 * Индекс пользователя не трогается: работа роли ложится незакоммиченной, как его собственные правки
+	 *
+	 * Первое изменение папки — только после журнала: серия `rm` и `checkout-index` не атомарна, и без записи
+	 * о том, что именно едет, сбой посреди неё оставил бы половину работы без следа о второй половине
 	 */
-	private async _writeTreeIntoFolder(root: string, from: string, target: string): Promise<number> {
+	private async _applyTreeIntoFolder(root: string, branch: string, from: string, target: string): Promise<number> {
 		const changes = parseNameStatusZ(await gitArgv(WORKTREE_BASE_ARGV.changedPaths(from, target), root));
-		const written = changes.filter(change => change.status !== 'deleted');
-		// Сначала удаления: файл, ставший папкой, должен освободить место до записи её содержимого
-		for (const change of changes.filter(change => change.status === 'deleted')) {
-			await rm(join(root, change.path), { force: true }).catch(() => { /* already gone */ });
+		if (changes.length === 0) {
+			return 0;
 		}
-		if (written.length > 0) {
+		// Симлинк в пути увёл бы запись за корень проекта — проверяем до журнала и до первой правки
+		await this._assertSafeApplyTargets(root, changes);
+		const journalPath = await worktreeApplyJournalPath(root);
+		const journal = await this._openWorktreeApplyJournal(root, journalPath, branch, from, target, changes);
+		try {
+			const done = await this._driveWorktreeApply(root, journalPath, journal, 'forward');
+			await this._closeWorktreeApplyJournal(root, journalPath, branch);
+			return done.appliedPaths.length;
+		} catch (error) {
+			// Журнал и его ссылки остаются: перенос доведёт recover, а вернёт папку к исходному — abandon
+			throw new Error(`Перенос работы ${branch} в папку прерван: ${error instanceof Error ? error.message : String(error)}. Папка не дописана — докатите перенос или откатите его командой «Деревья агентов»`);
+		}
+	}
+
+	/**
+	 * Положить журнал на диск до первой правки папки и закрепить оба его дерева ссылками
+	 *
+	 * Создание идёт с флагом `wx`: файл журнала — это и есть замок репозитория, поэтому второй перенос
+	 * поверх незавершённого не начинается даже при одновременном запросе.
+	 */
+	private async _openWorktreeApplyJournal(root: string, journalPath: string, branch: string, from: string, target: string, changes: readonly IChangedFile[]): Promise<WorktreeApplyJournal> {
+		const existing = await readWorktreeApplyJournalFile(journalPath);
+		if (existing.kind === 'journal') {
+			throw new Error(`В папке проекта не доведён перенос работы ${existing.journal.branch} (${existing.journal.appliedPaths.length} из ${existing.journal.changes.length} путей) — перенос поверх него не делается: сначала докатите или откатите его командой «Деревья агентов»`);
+		}
+		if (existing.kind === 'broken') {
+			throw new Error(`Журнал переноса ${journalPath} испорчен — перенос поверх него не делается; резерв держат ссылки ${WORKTREE_APPLY_REF_PREFIX}/*`);
+		}
+		await mkdir(dirname(journalPath), { recursive: true });
+		// Деревья закрепляются до записи журнала: иначе `git gc` успел бы унести резерв, на который он ссылается
+		const fromCommit = await this._pinApplyTree(root, branch, 'from', from);
+		const targetCommit = await this._pinApplyTree(root, branch, 'target', target);
+		const now = Date.now();
+		const journal: WorktreeApplyJournal = {
+			version: WORKTREE_APPLY_JOURNAL_VERSION,
+			operation: WORKTREE_APPLY_OPERATION,
+			branch,
+			root,
+			fromTree: from,
+			targetTree: target,
+			fromCommit,
+			targetCommit,
+			changes,
+			appliedPaths: [],
+			state: 'applying',
+			startedAt: now,
+			updatedAt: now,
+		};
+		try {
+			await writeFile(journalPath, serializeWorktreeApplyJournal(journal), { encoding: 'utf8', flag: 'wx' });
+		} catch (error) {
+			if (fileErrorCode(error) === 'EEXIST') {
+				// Ссылки принадлежат чужому журналу: они указывают на те же деревья, снимать их нельзя
+				throw new Error('Перенос работы в папку уже ведётся другим окном IDE — второй поверх него не начат');
+			}
+			await this._releaseApplyRefs(root, branch);
+			throw error;
+		}
+		if (this._onWorktreeApplyStep) {
+			await this._onWorktreeApplyStep({ phase: 'journal', direction: 'forward', applied: 0, total: changes.length, paths: [] });
+		}
+		return journal;
+	}
+
+	/**
+	 * Привести пути журнала к одной его стороне, записывая прогресс после каждого шага
+	 *
+	 * Шаг — это удаления, затем группа путей из целевого дерева (или из дерева «до» — при откате).
+	 * Прогресс пишется на диск до следующего шага, поэтому после сбоя видно, где именно остановились.
+	 */
+	private async _driveWorktreeApply(root: string, journalPath: string, journal: WorktreeApplyJournal, direction: WorktreeApplyDirection): Promise<WorktreeApplyJournal> {
+		const applied = new Set(journal.appliedPaths);
+		let current = journal;
+		const record = async (phase: 'deletions' | 'write', paths: readonly string[]): Promise<void> => {
+			current = { ...current, appliedPaths: [...applied], updatedAt: Date.now() };
+			await this._writeWorktreeApplyJournal(journalPath, current);
+			if (this._onWorktreeApplyStep) {
+				await this._onWorktreeApplyStep({ phase, direction, applied: applied.size, total: current.changes.length, paths });
+			}
+		};
+		const removals = selectApplyRemovals(journal.changes, direction, applied);
+		if (removals.length > 0) {
+			// Сначала удаления: файл, ставший папкой, должен освободить место до записи её содержимого
+			for (const change of removals) {
+				// `force` сам покрывает ENOENT. Остальные ошибки гасить нельзя: непустой каталог или запрет
+				// удаления означают, что путь остался на месте; записать его применённым — потерять точку recover.
+				await rm(join(root, change.path), { force: true });
+				applied.add(change.path);
+			}
+			await record('deletions', removals.map(change => change.path));
+		}
+		const writes = selectApplyWrites(journal.changes, direction, applied);
+		if (writes.length > 0) {
+			const source = applySourceTree(journal, direction);
 			await withTemporaryIndex(root, async indexFile => {
-				await gitArgv(SNAPSHOT_ARGV.readTree(target), root, indexFile);
-				for (const chunk of chunkChangedFiles(written)) {
+				await gitArgv(SNAPSHOT_ARGV.readTree(source), root, indexFile);
+				for (const chunk of chunkChangedFiles(writes, WORKTREE_APPLY_PATHS_PER_STEP)) {
 					await gitArgv(WORKTREE_BASE_ARGV.checkoutPaths(chunk.map(change => change.path)), root, indexFile);
+					for (const change of chunk) {
+						applied.add(change.path);
+					}
+					await record('write', chunk.map(change => change.path));
 				}
 			});
 		}
-		return changes.length;
+		return current;
+	}
+
+	/** Записать журнал: временный файл и `rename` — журнал либо прежний, либо новый, но не половина записи. */
+	private async _writeWorktreeApplyJournal(journalPath: string, journal: WorktreeApplyJournal): Promise<void> {
+		const scratch = `${journalPath}.tmp`;
+		await writeFile(scratch, serializeWorktreeApplyJournal(journal), 'utf8');
+		await rename(scratch, journalPath);
+	}
+
+	/** Закрепить дерево журнала коммитом и ссылкой: голое дерево `git gc` вправе удалить. */
+	private async _pinApplyTree(root: string, branch: string, side: 'from' | 'target', tree: string): Promise<string> {
+		const message = side === 'from' ? WORKTREE_APPLY_FROM_MESSAGE : WORKTREE_APPLY_TARGET_MESSAGE;
+		const commit = (await gitArgv(SNAPSHOT_ARGV.commitTree(tree, message), root, undefined, SNAPSHOT_IDENTITY)).trim();
+		if (!isSnapshotTreeId(commit)) {
+			throw new Error('git не записал коммит резервного дерева — переносить работу роли без резерва нельзя');
+		}
+		await gitArgv(WORKTREE_APPLY_ARGV.pin(worktreeApplyRef(branch, side), commit), root);
+		return commit;
+	}
+
+	/** Снять ссылки журнала. Не вышло — их снимет уборка баз деревьев. */
+	private async _releaseApplyRefs(root: string, branch: string): Promise<void> {
+		for (const side of ['from', 'target'] as const) {
+			await gitArgv(WORKTREE_APPLY_ARGV.unpin(worktreeApplyRef(branch, side)), root).catch(() => { /* already gone */ });
+		}
+	}
+
+	/** Убрать журнал: ссылки первыми, файл последним — пока файл на месте, второй перенос не начнётся. */
+	private async _closeWorktreeApplyJournal(root: string, journalPath: string, branch: string): Promise<void> {
+		await this._releaseApplyRefs(root, branch);
+		await rm(journalPath, { force: true }).catch(() => { /* уже убран */ });
+		await rm(`${journalPath}.tmp`, { force: true }).catch(() => { /* уже убран */ });
+	}
+
+	/** Деревья журнала ещё живы: без них ни докатить, ни откатить нечем. */
+	private async _assertApplyTrees(root: string, journal: WorktreeApplyJournal): Promise<void> {
+		for (const tree of [journal.fromTree, journal.targetTree]) {
+			const kind = await gitArgv(WORKTREE_APPLY_ARGV.objectType(tree), root).catch(() => '');
+			if (kind.trim() !== 'tree') {
+				throw new Error(`Дерево ${tree} из журнала переноса пропало из репозитория — восстанавливать нечем`);
+			}
+		}
+	}
+
+	/**
+	 * Пути переноса не выводят за корень проекта
+	 *
+	 * Проверяются и сами пути из журнала (абсолютный путь, `..`, пустой сегмент), и их каталоги на диске:
+	 * ссылка среди них — это запись мимо проекта, а ссылка на месте файла — запись в файл, которого в проекте нет
+	 */
+	private async _assertSafeApplyTargets(root: string, changes: readonly IChangedFile[]): Promise<void> {
+		const prefixes = new Set<string>();
+		for (const change of changes) {
+			if (!isSafeWorktreeApplyPath(change.path)) {
+				throw new Error(`Путь «${change.path}» из переноса ведёт за корень проекта — перенос не делается`);
+			}
+			const parts = change.path.split(/[\\/]/);
+			for (let index = 1; index <= parts.length; index++) {
+				prefixes.add(parts.slice(0, index).join('/'));
+			}
+		}
+		for (const relative of prefixes) {
+			const entry = await lstat(join(root, relative)).catch(() => undefined);
+			if (entry?.isSymbolicLink()) {
+				throw new Error(`Путь «${relative}» в папке проекта — ссылка: перенос сквозь неё не пишет, это вывод за корень проекта`);
+			}
+		}
 	}
 
 	async deleteBranch(path: string, branch: string, force?: boolean): Promise<void> {

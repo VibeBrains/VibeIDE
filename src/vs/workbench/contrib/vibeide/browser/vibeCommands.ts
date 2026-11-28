@@ -20,6 +20,7 @@ import { IWorkspaceContextService } from '../../../../platform/workspace/common/
 import { joinPath } from '../../../../base/common/resources.js';
 import { IVibeideSCMService } from '../common/vibeideSCMTypes.js';
 import { IVibeGitWorktreeService, WorktreeInfo } from '../common/vibeGitWorktreeService.js';
+import type { PendingWorktreeApply, WorktreeApplyJournalState } from '../common/worktreeApplyJournal.js';
 import { vibeDefaultContent } from '../common/vibeDefaults.js';
 import { waiveRequirement } from '../common/taskBrief.js';
 import { buildAcceptanceGoal, parseAcceptance, summarizeAcceptance } from '../common/blindAcceptance.js';
@@ -1630,6 +1631,67 @@ registerAction2(class VibeResolveMergeConflicts extends Action2 {
 });
 
 /**
+ * Прерванный перенос работы роли в папку: докатить или откатить — решает человек
+ *
+ * Оба действия идемпотентны: повтор после нового сбоя продолжает с того же места, а не начинает заново.
+ * Откат необратим для правок, сделанных в затронутых файлах после сбоя, поэтому спрашивается подтверждением.
+ */
+async function runPendingApplyAction(context: {
+	readonly pending: PendingWorktreeApply;
+	readonly worktrees: IVibeGitWorktreeService;
+	readonly quickInput: IQuickInputService;
+	readonly dialogs: IDialogService;
+	readonly notifications: INotificationService;
+}): Promise<void> {
+	const { pending, worktrees, quickInput, dialogs, notifications } = context;
+	const progress = localize('vibeide.worktrees.applyProgress', 'сделано путей: {0} из {1}', pending.applied, pending.total);
+	const choice = await quickInput.pick<IQuickPickItem & { action: 'recover' | 'abandon' }>([
+		{
+			label: localize('vibeide.worktrees.applyRecover', 'Докатить перенос до конца'),
+			description: pending.branch,
+			detail: localize('vibeide.worktrees.applyRecoverHint', 'Работа роли доедет в папку проекта ({0})', progress),
+			action: 'recover',
+		},
+		{
+			label: localize('vibeide.worktrees.applyAbandon', 'Откатить к состоянию до переноса'),
+			description: pending.branch,
+			detail: localize('vibeide.worktrees.applyAbandonHint', 'Файлы, затронутые переносом, вернутся к тому, что было до него; правки в них после сбоя пропадут ({0})', progress),
+			action: 'abandon',
+		},
+	], { title: localize('vibeide.worktrees.applyTitle', 'Прерванный перенос работы «{0}» в папку проекта', pending.branch) });
+	if (!choice) { return; }
+
+	if (choice.action === 'abandon') {
+		const { confirmed } = await dialogs.confirm({
+			message: localize('vibeide.worktrees.applyAbandonConfirm', 'Откатить прерванный перенос работы «{0}»?', pending.branch),
+			detail: localize('vibeide.worktrees.applyAbandonConfirmDetail', 'Затронутые переносом файлы вернутся к состоянию до него. Всё, что вы правили в них после сбоя, пропадёт. Работа роли останется в её ветке.'),
+			primaryButton: localize('vibeide.worktrees.applyAbandonBtn', 'Откатить'),
+			type: 'warning',
+		});
+		if (!confirmed) { return; }
+	}
+
+	try {
+		const outcome = choice.action === 'recover' ? await worktrees.recoverPendingApply() : await worktrees.abandonPendingApply();
+		if (outcome.kind === 'completed') {
+			notifications.notify({
+				severity: Severity.Info,
+				message: localize('vibeide.worktrees.applyRecovered', 'Перенос работы «{0}» докачен, путей: {1} — работа в папке проекта. Дерево и ветку теперь убирает «Влить в проект»: переносить уже нечего.', outcome.branch, outcome.applied),
+			});
+		} else if (outcome.kind === 'abandoned') {
+			notifications.notify({
+				severity: Severity.Info,
+				message: localize('vibeide.worktrees.applyAbandoned', 'Прерванный перенос работы «{0}» откачен, путей: {1}. Работа роли осталась в её ветке.', outcome.branch, outcome.restored),
+			});
+		} else {
+			notifications.notify({ severity: Severity.Info, message: localize('vibeide.worktrees.applyNothing', 'Прерванного переноса работы в папку нет — ничего не тронуто.') });
+		}
+	} catch (error) {
+		notifications.notify({ severity: Severity.Error, message: localize('vibeide.worktrees.applyFailed', 'Довести прерванный перенос не удалось: {0}', String(error instanceof Error ? error.message : error)) });
+	}
+}
+
+/**
  * Деревья агентов: что осталось от ролей, работавших в изоляции, и что с этим делать.
  *
  * Изоляция роли (`vibeide.subagent.worktree`) оставляет работу в ветке дерева — вливает её сама
@@ -1653,6 +1715,28 @@ registerAction2(class VibeAgentWorktrees extends Action2 {
 		const dialogs = accessor.get(IDialogService);
 		const worktrees = accessor.get(IVibeGitWorktreeService);
 		const commands = accessor.get(ICommandService);
+
+		// Прерванный перенос работы в папку — до списка деревьев: папка недописана, и разбираться
+		// с этим важнее, чем вливать что-то ещё. Один и тот же путь «recover или abandon» и есть
+		// явное действие над застрявшим журналом: другого места у него нет
+		let pendingApply: WorktreeApplyJournalState;
+		try {
+			pendingApply = await worktrees.pendingApply();
+		} catch (error) {
+			notifications.notify({ severity: Severity.Warning, message: localize('vibeide.worktrees.applyReadFailed', 'Не удалось прочитать журнал переноса работы в папку: {0}', String(error instanceof Error ? error.message : error)) });
+			return;
+		}
+		if (pendingApply.kind === 'broken') {
+			notifications.notify({
+				severity: Severity.Error,
+				message: localize('vibeide.worktrees.applyBroken', 'Журнал переноса работы в папку испорчен: {0}. Состояние папки до переноса держат ссылки refs/vibe/worktree-apply/*; новый перенос поверх испорченного не начнётся.', pendingApply.path),
+			});
+			return;
+		}
+		if (pendingApply.kind === 'pending') {
+			await runPendingApplyAction({ pending: pendingApply.pending, worktrees, quickInput, dialogs, notifications });
+			return;
+		}
 
 		let trees: readonly WorktreeInfo[];
 		try {

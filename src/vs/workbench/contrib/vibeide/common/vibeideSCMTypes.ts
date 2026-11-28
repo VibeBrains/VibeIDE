@@ -5,6 +5,7 @@
 
 
 import { SnapshotCommitMeta } from './workspaceSnapshotPolicy.js';
+import type { WorktreeApplyJournalState, WorktreeApplyRecoveryOutcome } from './worktreeApplyJournal.js';
 import type { IWorktreeIncludeOptions } from './worktreeIncludePolicy.js';
 import type { IWorktreeSlotOptions } from './worktreeSlots.js';
 import type { WriteScope } from './pipeline/vibePipelineFile.js';
@@ -260,6 +261,37 @@ export interface IVibeideSCMService {
 	 * @param path Любой путь внутри репозитория
 	 */
 	finishWorktreeBranch(path: string, branch: string): Promise<WorktreeFinishResult>;
+	/**
+	 * Что осталось от прерванного переноса работы роли в папку проекта.
+	 *
+	 * Перенос идёт серией удалений и записей по живой папке, и падение процесса посреди серии
+	 * оставляло бы часть работы на месте без всякого следа о том, что не доехало. Поэтому перед
+	 * первым изменением на диск ложится журнал (`<git-dir>/vibe/worktree-apply.json`) с деревьями
+	 * «до» и «цель» и списком путей, а прогресс пишется после каждого шага.
+	 *
+	 * Никогда не бросает: нет репозитория — прерывать было нечего.
+	 *
+	 * @param path Любой путь внутри репозитория
+	 */
+	readWorktreeApplyJournal(path: string): Promise<WorktreeApplyJournalState>;
+	/**
+	 * Докатить прерванный перенос ровно до целевого дерева и убрать журнал.
+	 *
+	 * Идемпотентно: пути берутся из объекта git, поэтому повтор ничего не задвоит и не испортит.
+	 * Прерванного переноса нет — `none`, папка не трогается.
+	 *
+	 * @param path Любой путь внутри репозитория
+	 */
+	recoverWorktreeApply(path: string): Promise<WorktreeApplyRecoveryOutcome>;
+	/**
+	 * Откатить прерванный перенос: затронутые им пути возвращаются к состоянию до него.
+	 *
+	 * Резерв — дерево `fromTree`, то есть папка целиком на момент до переноса. Правки, сделанные в
+	 * этих путях после сбоя, откат затирает: это его смысл, и решает о нём человек.
+	 *
+	 * @param path Любой путь внутри репозитория
+	 */
+	abandonWorktreeApply(path: string): Promise<WorktreeApplyRecoveryOutcome>;
 	/**
 	 * Удалить ветку дерева после слияния.
 	 *
