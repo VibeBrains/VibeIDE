@@ -51,9 +51,10 @@ suite('acpIdeMcp', () => {
 
 		test('список инструментов — в фиксированном порядке, с описанием и схемой', async () => {
 			const reply = await handleIdeMcpBody(rpc('tools/list'), answer(''));
-			const tools = resultOf(reply)['tools'] as { name: string; description: string; inputSchema: JsonValue }[];
+			const tools = resultOf(reply)['tools'] as { name: string; description: string; inputSchema: JsonValue; annotations: { readOnlyHint: boolean; openWorldHint: boolean } }[];
 			assert.deepStrictEqual(tools.map(tool => tool.name), [IDE_TOOL_OPEN_FILE, IDE_TOOL_PROBLEMS, IDE_TOOL_WATCH_MEDIA]);
 			assert.ok(tools.every(tool => tool.description.length > 0 && (tool.inputSchema as { type: string }).type === 'object'));
+			assert.deepStrictEqual(tools.map(tool => [tool.annotations.readOnlyHint, tool.annotations.openWorldHint]), [[true, false], [true, false], [false, true]]);
 			assert.strictEqual(IDE_MCP_TOOLS.length, tools.length);
 		});
 

@@ -10,7 +10,7 @@ export const EXTRACT_FUNCTION_TOOL: ToolDef<'extract_function'> = {
 	name: 'extract_function',
 	// Mutates the workspace (replaces selected code with a function call) → gate like edit_file:
 	// excluded from read-only Gather/Plan modes, approval-prompted in Agent mode.
-	approvalType: 'edits',
+	effects: { writes: true },
 	description: `Extracts a block of code into a new function. Replaces the selected code with a function call.`,
 	params: {
 		...uriParam('file'),

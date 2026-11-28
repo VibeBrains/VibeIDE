@@ -13,7 +13,7 @@ import { ToolDef } from './_helpers.js';
  */
 export const LEARNING_RECORD_TOOL: ToolDef<'learning_record'> = {
 	name: 'learning_record',
-	approvalType: 'edits',
+	effects: { writes: true },
 	description: `Write down what the learner actually took away from a lesson, and what they did not. Call this at the END of every lesson — before the thread ends, because nothing else survives it.
 
 'stuck' is data, not a complaint: repeated entries are what makes the next lesson step back instead of pressing on. So list difficulties as short, comparable topics ("zero article", "async generators"), the same wording you would use next time — 'it was a bit hard' cannot be compared with anything.

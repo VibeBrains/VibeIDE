@@ -15,5 +15,5 @@ export const EDIT_FILE_TOOL: ToolDef<'edit_file'> = {
 		new_string: { description: `PREFERRED. The replacement text for old_string, inserted as-is. Keep the EXACT indentation you want on EVERY line, including the FIRST line (the most common mistake is dropping the first line's leading whitespace). If you do drop the first line's indent, the tool auto-realigns it to the file and says so via an indentationNote — trust that note and DO NOT re-submit whitespace-only fixes. To delete, pass an empty string. Required when old_string is given.` },
 		search_replace_blocks: { description: replaceTool_description },
 	},
-	approvalType: 'edits',
+	effects: { writes: true },
 };

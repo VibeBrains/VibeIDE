@@ -10,7 +10,7 @@ export const MEASURE_METRIC_TOOL: ToolDef<'measure_metric'> = {
 	name: 'measure_metric',
 	// Запускает процесс, поэтому проходит через тот же гейт, что и терминал. Команду при этом
 	// выбирает не модель, а настройка проекта — подменить измеритель на удобный нельзя.
-	approvalType: 'terminal',
+	effects: { process: true, executesUntrustedCode: true },
 	description: `Runs the project's measurement command and answers whether the change is an improvement — with a number, not an impression.
 
 Use it for tasks that have a metric rather than a right answer: make this faster, shrink the bundle, raise coverage, cut token spend. Take a 'baseline' measurement BEFORE touching anything, then a 'candidate' one after each change.

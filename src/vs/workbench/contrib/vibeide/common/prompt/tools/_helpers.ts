@@ -5,8 +5,9 @@
 
 
 import { searchReplaceBlockTemplate } from './_constants.js';
-import { BuiltinToolCallParams, BuiltinToolName, ToolApprovalType } from '../../toolsServiceTypes.js';
+import { BuiltinToolCallParams, BuiltinToolName } from '../../toolsServiceTypes.js';
 import { SnakeCaseKeys } from '../snakeCase.js';
+import { IToolEffects } from '../toolEffects.js';
 
 /**
  * The shape each per-tool module exports. `name` is the canonical lower-snake
@@ -14,19 +15,15 @@ import { SnakeCaseKeys } from '../snakeCase.js';
  * keys so the aggregator's `satisfies` clause catches drift between the tool's
  * call params and its prompt-facing param descriptions.
  *
- * `approvalType` declares whether the tool has user-visible side effects, and
- * if so what category. Absent / undefined = read-only (no approval required;
- * also exempt from plan-step `tools` allowlist drift checks). Side-effect
- * tools must declare 'edits' (filesystem writes) or 'terminal' (process /
- * shell). The derived `approvalTypeOfBuiltinToolName` Record in
- * `prompt/tools/index.ts` is computed from this field — single source of
- * truth, no parallel hand-curated list to drift.
+ * `effects` declares observable side effects. Approval and MCP annotations
+ * are derived from it, so the same fact cannot disagree in three places.
+ * Absent effects mean a read-only local tool.
  */
 export type ToolDef<T extends BuiltinToolName> = {
 	readonly name: T;
 	readonly description: string;
 	readonly params: Partial<{ readonly [paramName in keyof SnakeCaseKeys<BuiltinToolCallParams[T]>]: { readonly description: string } }>;
-	readonly approvalType?: ToolApprovalType;
+	readonly effects?: IToolEffects;
 };
 
 // Shared parameter snippets and prose helpers for built-in tool descriptions.

@@ -6,6 +6,7 @@
 
 import { BuiltinToolName, ToolApprovalType } from '../../toolsServiceTypes.js';
 import { ToolDef } from './_helpers.js';
+import { toolApprovalTypeOf } from '../toolEffects.js';
 
 import { READ_FILE_TOOL } from './read_file.js';
 import { LS_DIR_TOOL } from './ls_dir.js';
@@ -232,8 +233,9 @@ export const carriesExternalContentOfBuiltinToolName: Readonly<{ [T in BuiltinTo
 export const approvalTypeOfBuiltinToolName: Partial<{ [T in BuiltinToolName]?: ToolApprovalType }> = (() => {
 	const out: Partial<{ [T in BuiltinToolName]?: ToolApprovalType }> = {};
 	for (const [toolName, def] of Object.entries(builtinToolDefs)) {
-		if (def.approvalType) {
-			out[toolName as BuiltinToolName] = def.approvalType;
+		const approvalType = toolApprovalTypeOf(def.effects);
+		if (approvalType) {
+			out[toolName as BuiltinToolName] = approvalType;
 		}
 	}
 	return out;

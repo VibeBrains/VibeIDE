@@ -3,8 +3,8 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import type { ToolApprovalType } from '../../toolsServiceTypes.js';
 import { builtinToolDefs } from './index.js';
+import { IToolEffects, toolApprovalTypeOf } from '../toolEffects.js';
 
 /** Строка таблицы: имя, категория согласия, первая строка описания */
 export type ToolsDocRow = {
@@ -17,11 +17,11 @@ export type ToolsDocRow = {
 type DocToolDef = {
 	readonly name: string;
 	readonly description: string;
-	readonly approvalType?: ToolApprovalType;
+	readonly effects?: IToolEffects;
 };
 
-/** Пустая категория согласия означает «только чтение» */
-const approvalLabel = (approvalType?: ToolApprovalType): string => approvalType ?? 'чтение';
+/** Пустые эффекты означают «только чтение» */
+const approvalLabel = (effects?: IToolEffects): string => toolApprovalTypeOf(effects) ?? 'чтение';
 
 /** В таблицу влезает только первая строка описания */
 const firstLine = (description: string): string => description.split(/\r?\n/, 1)[0].trim();
@@ -33,7 +33,7 @@ const cell = (text: string): string => text.replace(/\|/g, '\\|');
 export function toolsDocRows(defs: Readonly<Record<string, DocToolDef>> = builtinToolDefs): ToolsDocRow[] {
 	return Object.keys(defs).map(name => {
 		const def = defs[name];
-		return { name, approval: approvalLabel(def.approvalType), summary: firstLine(def.description) };
+		return { name, approval: approvalLabel(def.effects), summary: firstLine(def.description) };
 	});
 }
 

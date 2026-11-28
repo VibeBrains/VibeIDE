@@ -27,5 +27,5 @@ Requires an open preview for 'system' (same precondition as design_review). With
 		notes: { description: `Target 'product': anything else worth pinning that has no section of its own.` },
 		apply: { description: `true writes the file; false returns the draft. Defaults to true for 'product' (the user just dictated it) and false for 'system'.` },
 	},
-	approvalType: 'edits',
+	effects: { writes: true },
 };

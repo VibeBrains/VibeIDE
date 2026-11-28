@@ -17,6 +17,7 @@
  */
 
 import { JsonValue } from './acpProtocol.js';
+import { IToolEffects, toolAnnotationsOf } from '../prompt/toolEffects.js';
 
 /** The name the agent sees the server under: its tools arrive prefixed with it */
 export const IDE_MCP_SERVER_NAME = 'vibe-ide';
@@ -58,6 +59,7 @@ export interface IIdeMcpTool {
 	readonly title: string;
 	readonly description: string;
 	readonly inputSchema: JsonValue;
+	readonly effects?: IToolEffects;
 	/** How long the window may take to answer; the usual one when absent */
 	readonly timeoutMs?: number;
 }
@@ -107,6 +109,7 @@ export const IDE_MCP_TOOLS: readonly IIdeMcpTool[] = [
 			},
 			required: ['source'],
 		},
+		effects: { network: true, process: true, executesUntrustedCode: true },
 		timeoutMs: IDE_MCP_WATCH_TIMEOUT_MS,
 	},
 ];
@@ -186,7 +189,7 @@ export async function handleIdeMcpBody(body: string, call: IdeMcpToolCaller): Pr
 		case 'ping':
 			return resultReply(id, {});
 		case 'tools/list':
-			return resultReply(id, { tools: IDE_MCP_TOOLS.map(tool => ({ name: tool.name, title: tool.title, description: tool.description, inputSchema: tool.inputSchema })) });
+			return resultReply(id, { tools: IDE_MCP_TOOLS.map(tool => ({ name: tool.name, title: tool.title, description: tool.description, inputSchema: tool.inputSchema, annotations: toolAnnotationsOf(tool.effects) })) });
 		case 'tools/call': {
 			const name = params['name'];
 			if (typeof name !== 'string' || !IDE_MCP_TOOLS.some(tool => tool.name === name)) {
