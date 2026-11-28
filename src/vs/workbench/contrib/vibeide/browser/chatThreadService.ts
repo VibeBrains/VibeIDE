@@ -7451,7 +7451,7 @@ Output ONLY the JSON, no other text. Start with { and end with }.`;
 						});
 						if (decision === 'bounce' && verify) {
 							verifyGateAttempts += 1;
-							const corrective = verifyGateNudge(verify.command, verify.exitCode, verifyGateAttempts, maxAttempts, verify.output);
+							const corrective = verifyGateNudge(verify.command, verify.exitCode, verifyGateAttempts, maxAttempts, verify.output, verify.unknowns, verify.artifacts);
 							traceAgentStep({ threadId, kind: 'nudge' });
 							this._addMessageToThread(threadId, { role: 'user', content: corrective, displayContent: corrective, selections: null, isSyntheticNudge: true, state: defaultMessageState });
 							shouldSendAnotherMessage = true;

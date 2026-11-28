@@ -25,8 +25,10 @@ export function nudgeHeadlineOf(text: string): string {
 }
 
 /** The project's verify command failed after the agent changed files */
-export function verifyGateNudge(command: string, exitCode: number | null | undefined, attempt: number, maxAttempts: number, output: string): string {
-	return `⛔ VERIFY-GATE: команда «${command}» завершилась с ошибкой (exit ${exitCode ?? 'timeout'}). Задача НЕ считается выполненной — не вызывай vibe_complete, пока не станет зелёно. Исправь причину и продолжай работу инструментами (попытка ${attempt} из ${maxAttempts}).\n\nВывод команды:\n${output}`;
+export function verifyGateNudge(command: string, exitCode: number | null | undefined, attempt: number, maxAttempts: number, output: string, unknowns: readonly string[] = [], artifacts: readonly string[] = []): string {
+	const unknownText = unknowns.length > 0 ? `\n\nНе удалось проверить:\n${unknowns.map(item => `- ${item}`).join('\n')}` : '';
+	const artifactText = artifacts.length > 0 ? `\n\nАртефакты:\n${artifacts.map(item => `- ${item}`).join('\n')}` : '';
+	return `⛔ VERIFY-GATE: команда «${command}» завершилась с ошибкой (exit ${exitCode ?? 'timeout'}). Задача НЕ считается выполненной — не вызывай vibe_complete, пока не станет зелёно. Исправь причину и продолжай работу инструментами (попытка ${attempt} из ${maxAttempts}).\n\nВывод команды:\n${output}${unknownText}${artifactText}`;
 }
 
 /**
