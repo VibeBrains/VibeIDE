@@ -43,6 +43,8 @@ export const RULE = {
 	threeDotEllipsis: 'three-dot-ellipsis',
 	capsHeadUnder: 'caps-head-under-1.0',
 	smallSectionHeads: 'small-section-heads',
+	arabicLetterSpacing: 'arabic-letter-spacing',
+	rtlScriptItalic: 'rtl-script-italic',
 
 	// colour and contrast
 	lowContrast: 'low-contrast',
@@ -175,6 +177,8 @@ export const RULE_META: Record<RuleId, RuleMeta> = {
 	[RULE.threeDotEllipsis]: { ruleClass: 'drift', category: 'typography' },
 	[RULE.capsHeadUnder]: { ruleClass: 'drift', category: 'typography' },
 	[RULE.smallSectionHeads]: { ruleClass: 'drift', category: 'typography' },
+	[RULE.arabicLetterSpacing]: { ruleClass: 'floor', category: 'typography' },
+	[RULE.rtlScriptItalic]: { ruleClass: 'drift', category: 'typography' },
 
 	[RULE.lowContrast]: { ruleClass: 'floor', category: 'color' },
 	[RULE.gradientText]: { ruleClass: 'drift', category: 'color' },

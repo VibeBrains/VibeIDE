@@ -417,6 +417,23 @@ suite('designSlopRules', () => {
 		assert.deepStrictEqual(rulesFired(page), ['hanging-preposition', 'orphan-word', 'single-font']);
 	});
 
+	test('RTL typography: Arabic tracking and synthetic italics, without flagging Latin', () => {
+		const page = doc([
+			el({ selector: '.arabic-spaced', text: 'مرحبا بالعالم', letterSpacingPx: 1.2 }),
+			el({ selector: '.hebrew-italic', text: 'שלום עולם', fontStyle: 'italic' }),
+			el({ selector: '.latin-italic', text: 'Readable emphasis', fontStyle: 'italic' }),
+			el({ selector: '.arabic-normal', text: 'نص عربي واضح' }),
+		]);
+		const findings = reviewDesign(page).filter(f => f.rule === RULE.arabicLetterSpacing || f.rule === RULE.rtlScriptItalic);
+		assert.deepStrictEqual(
+			findings.map(f => [f.rule, f.selector, f.ruleClass]),
+			[
+				[RULE.arabicLetterSpacing, '.arabic-spaced', 'floor'],
+				[RULE.rtlScriptItalic, '.hebrew-italic', 'drift'],
+			],
+		);
+	});
+
 	test('motion: overshoot easing and animated layout properties', () => {
 		const page = doc([
 			el({ selector: '.card', animationName: 'slideIn', animationDurationMs: 300, animationTimingFunction: 'cubic-bezier(0.34, 1.56, 0.64, 1)' }),
@@ -482,8 +499,9 @@ suite('designSlopRules', () => {
 			[RULE_COUNT > 0, ALL_RULE_IDS.length, ALL_RULE_IDS.length >= RULE_COUNT],
 			// 65 + 13 правил находимости (категория `seo`, добавлена 14.08.2026)
 			// + 7 из разбора plugin87/ux-ui-agent-skills (17.09.2026)
-			// + 3 компонентных + 8 правил дизайна, фаза 3 (10.11.2026).
-			[true, 96, true],
+			// + 3 компонентных + 8 правил дизайна, фаза 3 (10.11.2026)
+			// + 2 скриптовые проверки из разбора OpenDesign (28.11.2026).
+			[true, 98, true],
 		);
 	});
 

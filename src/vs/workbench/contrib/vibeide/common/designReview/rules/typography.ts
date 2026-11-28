@@ -418,6 +418,34 @@ const ruleSmallSectionHeads: Rule = doc => {
 	}];
 };
 
+/** Арабский и иврит определяются по самим буквам, а не по языку документа: внутри LTR-страницы тоже бывают RTL-фрагменты. */
+const ARABIC_LETTER = /[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufeff]/;
+const RTL_CURSIVE_LETTER = /[\u0590-\u05ff\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/;
+
+/** Разрядка арабского текста нарушает связное письмо независимо от знака значения. */
+const ruleArabicLetterSpacing: Rule = doc => doc.elements
+	.filter(el => ARABIC_LETTER.test(el.text) && Math.abs(el.letterSpacingPx) > 0.01)
+	.map(el => ({
+		rule: RULE.arabicLetterSpacing,
+		severity: 'warning' as const,
+		message: `Разрядка ${el.letterSpacingPx}px на арабском тексте`,
+		why: 'Арабское письмо связное: межбуквенный интервал разрывает его визуальную непрерывность. Убрать letter-spacing у арабского фрагмента.',
+		selector: el.selector,
+		evidence: `letter-spacing: ${el.letterSpacingPx}px; текст «${el.text.slice(0, 40)}»`,
+	}));
+
+/** Синтетический наклон не заменяет отсутствующую курсивную традицию арабского письма и иврита. */
+const ruleRtlScriptItalic: Rule = doc => doc.elements
+	.filter(el => RTL_CURSIVE_LETTER.test(el.text) && /^(?:italic|oblique)/.test(el.fontStyle))
+	.map(el => ({
+		rule: RULE.rtlScriptItalic,
+		severity: 'info' as const,
+		message: 'Курсив на арабском тексте или иврите',
+		why: 'У этих письменностей нет курсивной традиции: браузер механически наклоняет буквы и ухудшает их форму. Выделить текст начертанием, цветом или весом.',
+		selector: el.selector,
+		evidence: `font-style: ${el.fontStyle}; текст «${el.text.slice(0, 40)}»`,
+	}));
+
 export const TYPOGRAPHY_RULES: readonly Rule[] = [
 	ruleTinyText,
 	ruleUndersizedUiText,
@@ -441,4 +469,6 @@ export const TYPOGRAPHY_RULES: readonly Rule[] = [
 	ruleThreeDotEllipsis,
 	ruleCapsHeadUnder,
 	ruleSmallSectionHeads,
+	ruleArabicLetterSpacing,
+	ruleRtlScriptItalic,
 ];
