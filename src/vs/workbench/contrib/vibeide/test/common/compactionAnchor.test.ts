@@ -5,7 +5,7 @@
 
 import * as assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { buildTaskSourceBlock, PRESERVE_NOTE_MAX_CHARS } from '../../common/compactionAnchor.js';
+import { buildTaskSourceBlock, DECISION_LOG_MAX_CHARS, PRESERVE_NOTE_MAX_CHARS } from '../../common/compactionAnchor.js';
 
 suite('compactionAnchor — опора задачи после сжатия', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -33,6 +33,27 @@ suite('compactionAnchor — опора задачи после сжатия', ()
 			пустойТекст: buildTaskSourceBlock({ text: '   ', path: '.vibe/plans/empty.brief.md' }),
 			пустаяЗаметка: buildTaskSourceBlock(undefined, ' \n '),
 		}, { безБрифа: '', пустойТекст: '', пустаяЗаметка: '' });
+	});
+
+	test('журнал решений идёт после брифа и сохраняется без брифа', () => {
+		const decisionLog = { text: 'Выбрали общий реестр.', path: 'docs/decisions.md' };
+		assert.deepStrictEqual(
+			buildTaskSourceBlock({ text: 'Сделать X.', path: '.vibe/plans/note.brief.md', decisionLog }),
+			'<task_source>\nБриф задачи (полный текст — .vibe/plans/note.brief.md):\nСделать X.\n\nЖурнал решений (полный текст — docs/decisions.md):\nВыбрали общий реестр.\n</task_source>',
+		);
+		assert.strictEqual(
+			buildTaskSourceBlock({ text: '', path: '', decisionLog }),
+			'<task_source>\nЖурнал решений (полный текст — docs/decisions.md):\nВыбрали общий реестр.\n</task_source>',
+		);
+	});
+
+	test('длинный журнал решений режется по строке с путём к полному тексту', () => {
+		const block = buildTaskSourceBlock({ text: '', path: '', decisionLog: { text: `${'я'.repeat(DECISION_LOG_MAX_CHARS)}\nследующая строка`, path: 'docs/decisions.md' } });
+		assert.deepStrictEqual({
+			влезло: block.includes('я'.repeat(DECISION_LOG_MAX_CHARS)),
+			хвост: block.includes('журнал обрезан, полный текст — docs/decisions.md'),
+			лишнее: block.includes('следующая строка'),
+		}, { влезло: true, хвост: true, лишнее: false });
 	});
 
 	test('заметка «что сохранить» идёт тем же блоком после брифа', () => {

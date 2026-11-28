@@ -14,6 +14,12 @@
 /** Потолок текста брифа в блоке; обёртка и путь считаются отдельно в резерве бюджета. */
 export const TASK_SOURCE_MAX_CHARS = 6000;
 
+/** Потолок журнала решений: полный файл остаётся доступен по указанному пути. */
+export const DECISION_LOG_MAX_CHARS = 6000;
+
+/** Журнал решений рабочей папки; один путь для чтения и подписи в сводке. */
+export const DECISION_LOG_PATH = 'docs/decisions.md';
+
 /** Потолок заметки «что сохранить»: произвольный текст иначе раздул бы сводку. */
 export const PRESERVE_NOTE_MAX_CHARS = 2000;
 
@@ -23,6 +29,7 @@ export const TASK_SOURCE_WRAPPER_MAX_CHARS = 512;
 export interface CompactionTaskSource {
 	readonly text: string;
 	readonly path: string;
+	readonly decisionLog?: CompactionTaskSource;
 }
 
 function truncateAtLine(text: string, maxChars: number, tail: string): string {
@@ -35,20 +42,26 @@ function truncateAtLine(text: string, maxChars: number, tail: string): string {
 }
 
 /**
- * Собрать блок из брифа и необязательной заметки «что сохранить».
+ * Собрать блок из брифа, журнала решений и необязательной заметки «что сохранить».
  *
  * Пустой ввод даёт пустую строку: блок без содержания только тратил бы бюджет.
  */
 export function buildTaskSourceBlock(source: CompactionTaskSource | undefined, preserveNote?: string): string {
 	const briefText = source?.text.trim() ?? '';
+	const decisionText = source?.decisionLog?.text.trim() ?? '';
 	const note = preserveNote?.trim() ?? '';
-	if (!briefText && !note) { return ''; }
+	if (!briefText && !decisionText && !note) { return ''; }
 
 	const sections: string[] = [];
 	if (briefText) {
 		const path = source?.path.trim() || 'файл брифа';
 		const body = truncateAtLine(briefText, TASK_SOURCE_MAX_CHARS, `бриф обрезан, полный текст — ${path}`);
 		sections.push(`Бриф задачи (полный текст — ${path}):\n${body}`);
+	}
+	if (decisionText) {
+		const path = source?.decisionLog?.path.trim() || DECISION_LOG_PATH;
+		const body = truncateAtLine(decisionText, DECISION_LOG_MAX_CHARS, `журнал обрезан, полный текст — ${path}`);
+		sections.push(`Журнал решений (полный текст — ${path}):\n${body}`);
 	}
 	if (note) {
 		const body = truncateAtLine(note, PRESERVE_NOTE_MAX_CHARS, 'заметка обрезана');

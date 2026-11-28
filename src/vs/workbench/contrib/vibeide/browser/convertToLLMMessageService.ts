@@ -74,7 +74,7 @@ import { IVibeProjectRulesService } from './vibeProjectRulesService.js';
 import { extractToolFilePaths, toWorkspaceRelative, parseRuleInvocations } from '../common/prompt/ruleFrontmatter.js';
 import { planBudgetFillTail } from '../common/agentLoopHeuristics.js';
 import { shouldBudgetFill } from '../common/contextLimitDialog.js';
-import { buildTaskSourceBlock, PRESERVE_NOTE_MAX_CHARS, TASK_SOURCE_MAX_CHARS, TASK_SOURCE_WRAPPER_MAX_CHARS } from '../common/compactionAnchor.js';
+import { buildTaskSourceBlock, DECISION_LOG_MAX_CHARS, PRESERVE_NOTE_MAX_CHARS, TASK_SOURCE_MAX_CHARS, TASK_SOURCE_WRAPPER_MAX_CHARS } from '../common/compactionAnchor.js';
 import type { CompactionTaskSource } from '../common/compactionAnchor.js';
 import { updateTokenCalibration, clampTokenCalibration, serializeCalibration, deserializeCalibration, TOKEN_CALIBRATION_MAX } from '../common/tokenCalibration.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
@@ -2497,7 +2497,7 @@ class ConvertToLLMMessageService extends Disposable implements IConvertToLLMMess
 			// source is reserved only when it will actually be present, so a thread without a brief
 			// keeps the whole budget for history. Mirrors estimateTokens' chars-per-token ratio.
 			const taskSourceReserve = taskSourceBlock
-				? (taskSource?.text.trim() ? TASK_SOURCE_MAX_CHARS : 0) + (preserveNote?.trim() ? PRESERVE_NOTE_MAX_CHARS : 0) + TASK_SOURCE_WRAPPER_MAX_CHARS
+				? (taskSource?.text.trim() ? TASK_SOURCE_MAX_CHARS : 0) + (taskSource?.decisionLog?.text.trim() ? DECISION_LOG_MAX_CHARS : 0) + (preserveNote?.trim() ? PRESERVE_NOTE_MAX_CHARS : 0) + TASK_SOURCE_WRAPPER_MAX_CHARS
 				: 0;
 			const summaryReserve = Math.ceil((PINNED_TASK_MAX_CHARS + taskSourceReserve + SUMMARY_BODY_MAX_CHARS + SUMMARY_WRAPPER_CHARS) / 4);
 			const tailBudget = Math.max(256, calBudget - sysInstrTokens - summaryReserve);

@@ -152,7 +152,7 @@ import { toolParamUri } from '../common/toolParamUri.js';
 import { currentTaskOf, taskReminderLine } from '../common/autopilotNudge.js';
 import { coverageOf, isCovered, parseBrief } from '../common/taskBrief.js';
 import { briefFileName } from '../common/taskBriefFile.js';
-import type { CompactionTaskSource } from '../common/compactionAnchor.js';
+import { DECISION_LOG_MAX_CHARS, DECISION_LOG_PATH, type CompactionTaskSource } from '../common/compactionAnchor.js';
 import { VIBEIDE_CIRCUIT_BREAKERS_ACTION_ID } from './vibeCircuitBreakerCommands.js';
 import { IVibePlanEventJournalService } from '../common/vibePlanEventJournalService.js';
 import { IVibePlanBindingRegistry } from './vibePlanBindingRegistry.js';
@@ -3329,23 +3329,27 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 	}
 
 	/**
-	 * Бриф последнего плана треда — опора задачи после сжатия истории.
+	 * Бриф последнего плана треда и журнал решений — опора задачи после сжатия истории.
 	 *
-	 * Работаем по ссылке briefId, а не копии текста: бриф правится на диске, и промпт должен
-	 * видеть актуальную версию. Нет плана с брифом или файл не читается — поля нет, и сводка
-	 * собирается как раньше.
+	 * Работаем по ссылкам, а не копиям текста: файлы правятся на диске, и промпт должен
+	 * видеть актуальные версии. Нечитаемый или отсутствующий источник пропускаем отдельно.
 	 */
 	private async _taskSourceForThread(threadId: string): Promise<CompactionTaskSource | undefined> {
 		const thread = this.state.allThreads[threadId];
 		const folder = this._workspaceContextService.getWorkspace().folders[0];
 		if (!thread || !folder) { return undefined; }
+		let decisionLog: CompactionTaskSource | undefined;
+		try {
+			const content = await this._fileService.readFile(URI.joinPath(folder.uri, DECISION_LOG_PATH), { limits: { size: DECISION_LOG_MAX_CHARS * 4 + 3 } });
+			decisionLog = { text: content.value.toString(), path: DECISION_LOG_PATH };
+		} catch { }
 		for (let i = thread.messages.length - 1; i >= 0; i--) {
 			const message = thread.messages[i];
 			if (message.role !== 'plan' || !message.briefId) { continue; }
 			const brief = await this._persistedPlanService.loadBrief(folder.uri, message.briefId);
-			return brief ? { text: brief.text, path: `.vibe/plans/${briefFileName(message.briefId)}` } : undefined;
+			return brief ? { text: brief.text, path: `.vibe/plans/${briefFileName(message.briefId)}`, decisionLog } : decisionLog ? { text: '', path: '', decisionLog } : undefined;
 		}
-		return undefined;
+		return decisionLog ? { text: '', path: '', decisionLog } : undefined;
 	}
 
 	// Generate plan from user request by asking LLM
