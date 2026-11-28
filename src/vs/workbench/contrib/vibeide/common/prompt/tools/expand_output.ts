@@ -27,5 +27,8 @@ The archive holds the most recent outputs of this window only. An unknown ref me
 		query: {
 			description: `Optional substring filter, case-insensitive: only lines containing it come back. Omit for the whole output.`,
 		},
+		offset: {
+			description: `Optional continuation position returned as nextOffset by the previous page. Use 0 or omit for the first page.`,
+		},
 	},
 };

@@ -27,6 +27,40 @@ export const ARCHIVE_MIN_CHARS = 2000;
 /** Сколько строк отдаём за один разворот, чтобы ответ сам не съел контекст. */
 export const EXPAND_LINE_LIMIT = 400;
 
+/** Байтовые бюджеты клиента; UTF-8, а не UTF-16 code units. */
+export const TOOL_RESPONSE_BUDGET_BYTES = { vibeide: 80 * 1024, claudeCode: 80 * 1024 } as const;
+export type ToolResponseClient = keyof typeof TOOL_RESPONSE_BUDGET_BYTES;
+
+export interface IBytePage {
+	readonly text: string;
+	readonly nextOffset?: number;
+	readonly totalBytes: number;
+}
+
+/** Страница с байтовым бюджетом UTF-8; offset — позиция продолжения в исходной строке. */
+export function bytePage(text: string, offset: number = 0, budgetBytes: number = TOOL_RESPONSE_BUDGET_BYTES.vibeide): IBytePage {
+	const encoder = new TextEncoder();
+	const totalBytes = encoder.encode(text).length;
+	const start = Math.max(0, Math.min(text.length, Math.floor(offset)));
+	if (start >= text.length) {
+		return { text: '', totalBytes };
+	}
+	let end = start;
+	let bytes = 0;
+	for (const character of text.slice(start)) {
+		const size = encoder.encode(character).length;
+		if (bytes + size > budgetBytes) {
+			break;
+		}
+		bytes += size;
+		end += character.length;
+	}
+	if (end === start) {
+		throw new Error('Бюджет ответа меньше одной кодовой точки UTF-8');
+	}
+	return { text: text.slice(start, end), nextOffset: end < text.length ? end : undefined, totalBytes };
+}
+
 export interface IArchivedOutput {
 	readonly ref: string;
 	readonly command: string;
@@ -41,6 +75,8 @@ export interface IExpandResult {
 	readonly totalLines?: number;
 	readonly shownLines?: number;
 	readonly truncated?: boolean;
+	readonly nextOffset?: number;
+	readonly totalBytes?: number;
 	readonly message: string;
 }
 
@@ -79,7 +115,7 @@ export class OutputArchive {
 	 * Вытесненная ссылка отвечает отдельным сообщением, а не пустотой: «архив уже не хранит» и
 	 * «в выводе ничего не нашлось» требуют от агента разного.
 	 */
-	expand(ref: string, query?: string, limit: number = EXPAND_LINE_LIMIT): IExpandResult {
+	expand(ref: string, query?: string, limit: number = EXPAND_LINE_LIMIT, offset: number = 0, budgetBytes: number = TOOL_RESPONSE_BUDGET_BYTES.vibeide): IExpandResult {
 		const normalized = normalizeRef(ref);
 		const entry = this._entries.find(candidate => candidate.ref === normalized);
 		if (!entry) {
@@ -92,17 +128,24 @@ export class OutputArchive {
 		const matched = query?.trim()
 			? all.filter(line => line.toLowerCase().includes(query.trim().toLowerCase()))
 			: all;
-		const shown = matched.slice(0, limit);
+		const fullText = matched.join('\n');
+		const selected = offset === 0 ? matched.slice(0, limit).join('\n') : fullText;
+		const page = bytePage(selected, offset, budgetBytes);
+		const nextOffset = page.nextOffset ?? (offset === 0 && matched.length > limit ? selected.length + 1 : undefined);
+		const shownLines = page.text ? page.text.split('\n').length : 0;
+		const message = query?.trim()
+			? `Строк по запросу «${query.trim()}»: ${matched.length}, показано ${shownLines}.`
+			: `Полный вывод: строк ${all.length}, показано ${shownLines}.`;
 		return {
 			found: true,
 			command: entry.command,
-			text: shown.join('\n'),
+			text: page.text,
 			totalLines: matched.length,
-			shownLines: shown.length,
-			truncated: matched.length > shown.length,
-			message: query?.trim()
-				? `Строк по запросу «${query.trim()}»: ${matched.length}, показано ${shown.length}.`
-				: `Полный вывод: строк ${all.length}, показано ${shown.length}.`,
+			shownLines,
+			truncated: nextOffset !== undefined,
+			nextOffset,
+			totalBytes: new TextEncoder().encode(fullText).length,
+			message: nextOffset === undefined ? message : `${message} Продолжение: expand_output ref="${normalized}" offset=${nextOffset}.`,
 		};
 	}
 

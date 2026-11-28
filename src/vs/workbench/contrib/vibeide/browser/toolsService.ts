@@ -915,13 +915,14 @@ export class ToolsService extends Disposable implements IToolsService {
 			},
 
 			expand_output: (params: RawToolParamsObj) => {
-				const { ref: refUnknown, query: queryUnknown } = params;
+				const { ref: refUnknown, query: queryUnknown, offset: offsetUnknown } = params;
 				const ref = typeof refUnknown === 'string' ? refUnknown.trim() : '';
 				if (!ref) {
 					throw new Error('Invalid LLM output: expand_output needs the ref from the output marker, e.g. "o3".');
 				}
 				const query = typeof queryUnknown === 'string' && queryUnknown.trim() ? queryUnknown.trim() : null;
-				return { ref, query };
+				const offset = typeof offsetUnknown === 'number' && Number.isFinite(offsetUnknown) && offsetUnknown >= 0 ? Math.floor(offsetUnknown) : 0;
+				return { ref, query, offset };
 			},
 
 			learning_state: () => ({}),
@@ -2922,8 +2923,8 @@ export class ToolsService extends Disposable implements IToolsService {
 				};
 			},
 
-			expand_output: async ({ ref, query }) => {
-				return { result: this._outputArchive.expand(ref, query ?? undefined) };
+			expand_output: async ({ ref, query, offset }) => {
+				return { result: this._outputArchive.expand(ref, query ?? undefined, undefined, offset) };
 			},
 
 			learning_state: async () => {

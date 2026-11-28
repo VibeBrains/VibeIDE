@@ -5,7 +5,7 @@
 
 
 import * as assert from 'assert';
-import { ARCHIVE_MIN_CHARS, OutputArchive, archiveMarker, normalizeRef } from '../../common/outputArchive.js';
+import { ARCHIVE_MIN_CHARS, OutputArchive, archiveMarker, bytePage, normalizeRef, TOOL_RESPONSE_BUDGET_BYTES } from '../../common/outputArchive.js';
 import { compressCommandOutput, detectCommandKind } from '../../common/commandOutputCompressor.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 
@@ -59,6 +59,25 @@ suite('outputArchive', () => {
 		assert.deepStrictEqual(
 			[normalizeRef(`[vibe#${ref}: 399 строк свёрнуто]`), archive.expand(marker).found],
 			[ref, true]);
+	});
+
+	test('UTF-8 страницы не режут символ и продолжаются с nextOffset', () => {
+		const first = bytePage('абвгд', 0, 5);
+		assert.strictEqual(first.text, 'аб');
+		const second = bytePage('абвгд', first.nextOffset, 5);
+		assert.strictEqual(second.text, 'вг');
+		assert.strictEqual(bytePage('абвгд', second.nextOffset, 5).text, 'д');
+		assert.strictEqual(TOOL_RESPONSE_BUDGET_BYTES.claudeCode, 80 * 1024);
+	});
+
+	test('архив возвращает продолжение по offset без повторного запуска', () => {
+		const archive = new OutputArchive();
+		const ref = archive.store('npm test', raw, 'сжато', 1)!;
+		const first = archive.expand(ref, undefined, 400, 0, 100);
+		assert.ok(first.nextOffset);
+		const second = archive.expand(ref, undefined, 400, first.nextOffset, 100);
+		assert.ok(second.text);
+		assert.notStrictEqual(second.text, first.text);
 	});
 });
 

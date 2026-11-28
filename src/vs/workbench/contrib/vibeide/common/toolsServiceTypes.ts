@@ -66,7 +66,7 @@ export type BuiltinToolCallParams = {
 	'grep': { pattern: string; glob: string | null; fileType: string | null; searchInFolder: URI | null; outputMode: 'content' | 'files_with_matches' | 'count'; contextBefore: number; contextAfter: number; caseInsensitive: boolean; multiline: boolean; headLimit: number; pageNumber: number };
 	'read_lint_errors': { uri: URI };
 	'git_state': { what: 'status' | 'diff' | 'branch' | 'log' | 'coupling' };
-	'expand_output': { ref: string; query: string | null };
+	'expand_output': { ref: string; query: string | null; offset: number };
 	'open_file': { uri: URI };
 	'go_to_definition': { uri: URI; line: number; column: number };
 	'find_references': { uri: URI; line: number; column: number };
@@ -154,7 +154,7 @@ export type BuiltinToolResultType = {
 	// Plain text on purpose: git's own output is what the model is best at reading, and parsing it
 	// into a structure here would throw away the parts we did not think to model.
 	'git_state': { what: 'status' | 'diff' | 'branch' | 'log' | 'coupling'; text: string };
-	'expand_output': { found: boolean; command?: string; text?: string; totalLines?: number; shownLines?: number; truncated?: boolean; message: string };
+	'expand_output': { found: boolean; command?: string; text?: string; totalLines?: number; shownLines?: number; truncated?: boolean; nextOffset?: number; totalBytes?: number; message: string };
 	'open_file': {};
 	'go_to_definition': { locations: Array<{ uri: URI; startLine: number; startColumn: number; endLine: number; endColumn: number }> };
 	'find_references': { locations: Array<{ uri: URI; startLine: number; startColumn: number; endLine: number; endColumn: number }> };

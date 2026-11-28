@@ -22,7 +22,7 @@ export interface IVibeOutputArchiveService {
 	 * без метки, когда разворачивать нечего.
 	 */
 	keep(command: string, raw: string, compressed: string): string;
-	expand(ref: string, query?: string, limit?: number): IExpandResult;
+	expand(ref: string, query?: string, limit?: number, offset?: number): IExpandResult;
 }
 
 export const IVibeOutputArchiveService = createDecorator<IVibeOutputArchiveService>('vibeOutputArchiveService');
@@ -37,8 +37,8 @@ export class VibeOutputArchiveService extends Disposable implements IVibeOutputA
 		return ref ? `${compressed}${archiveMarker(ref, raw, compressed)}` : compressed;
 	}
 
-	expand(ref: string, query?: string, limit: number = EXPAND_LINE_LIMIT): IExpandResult {
-		return this._archive.expand(ref, query, limit);
+	expand(ref: string, query?: string, limit: number = EXPAND_LINE_LIMIT, offset: number = 0): IExpandResult {
+		return this._archive.expand(ref, query, limit, offset);
 	}
 }
 
