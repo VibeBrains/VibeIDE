@@ -7306,10 +7306,12 @@ VibeIDEA разобрала те же сводки раньше (`docs/vibe/refe
   adapter-probe.log, smoke-summary.log). Побочно зафиксировано: `npm ci` на origin/next заблокирован рассинхроном package-lock
   (`Missing: cpu-features@ from lock file`, предсуществующее) — ставилось `npm install` без изменения манифестов, оба lock восстановлены;
   `react-typecheck` показывает 3 ошибки в незатронутом `vibeCustomCommandsService.ts` (`process` в его контексте) — к этой работе не относится
-- [ ] **Провайдер Inception Mercury 3 в наборе** — найдено 22.10.2026, польза низкая, трудоёмкость малая. `providers/inception.jsonc` в VibeBrains: OpenAI-протокол,
-  `https://api.inceptionlabs.ai/v1`, модель `mercury-3` (окно 1M, вывод до 131 072, цена $0.10 / $0.35 по промо, $0.20 / $0.70 обычная, кэш $0.01 / $0.02,
-  `reasoning_effort`: instant / low / medium / high, температура 0,5–1,0, вызов инструментов заявлен) и профиль цены в `modelCapabilities.ts`.
-  Потоковая выдача и вызовы инструментов живьём не проверены — ключа нет
+- [x] **Провайдер Inception Mercury 3 в наборе** — ✅ (28.11.2026, изолированная ветка) `providers/inception.jsonc` в VibeBrains: OpenAI-протокол,
+  `https://api.inceptionlabs.ai/v1`, модель `mercury-3` (окно 1M, вывод до 131 072, обычная цена $0.20 / $0.70, кэш $0.02,
+  `reasoning_effort`: instant / low / medium / high, температура 0,5–1,0, вызов инструментов заявлен) и профиль `mercury3` в `modelCapabilities.ts`.
+  Параметры повторно сверены с docs.inceptionlabs.ai/get-started/models 28.11. Запусковая цена $0.10 / $0.35, кэш $0.01 пока действует, но даты окончания
+  у неё нет — в машинной цене оставлены обычные ставки, акция записана комментарием. Добавлен unit-тест профиля.
+  Потоковая выдача и вызовы инструментов живьём не проверены — ключа нет ⚠ перепроверить
 - [ ] **MiniMax Code (`mcode`) как гость ACP** — найдено 24.10.2026, польза низкая, трудоёмкость малая. Агент `minimax-code` уже есть в реестре ACP
   (`npx @minimax-ai/code@0.2.7 acp`), то есть «Каталог ACP-агентов» его подтянет без правок; npm-версия при этом 0.6.9, реестр отстаёт. Проверить импорт из каталога
   живьём и дописать в `agents.json` набора закомментированный образец с оговоркой про вход `mcode login --region global`

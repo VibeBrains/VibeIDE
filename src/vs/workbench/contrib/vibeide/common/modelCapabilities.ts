@@ -448,6 +448,18 @@ const defaultModelOptions = {
 // TODO!!! add openrouter common models
 // TODO!!! allow user to modify capabilities and tell them if autodetected model or falling back
 const openSourceModelOptions_assumingOAICompat = {
+	// docs.inceptionlabs.ai/get-started/models, checked 28.11.2026: text, tools, 1M context,
+	// 131072 output, effort instant/low/medium/high. List prices are kept because the 50% launch
+	// discount has no published deadline; the seed comments record the current promotion.
+	'mercury3': {
+		supportsFIM: false,
+		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
+		supportsVision: false,
+		reasoningCapabilities: { supportsReasoning: true, canTurnOffReasoning: false, canIOReasoning: true, reasoningSlider: { type: 'effort_slider', values: ['instant', 'low', 'medium', 'high'], default: 'medium' } },
+		contextWindow: 1_000_000, reservedOutputTokenSpace: 131_072,
+		cost: { input: 0.20, cache_read: 0.02, output: 0.70 },
+	},
 	'deepseekR1': {
 		supportsFIM: false,
 		supportsSystemMessage: false,
@@ -819,6 +831,8 @@ const extensiveModelOptionsFallback: VoidStaticProviderInfo['modelOptionsFallbac
 	// when the real prompt was 17K tokens. See model-stalls #001-#004.
 	if (lower.includes('deepseek-v4') || lower.includes('deepseek4')) { return toFallback(openSourceModelOptions_assumingOAICompat, 'deepseekV4'); }
 	if (lower.includes('deepseek')) { return toFallback(openSourceModelOptions_assumingOAICompat, 'deepseekV4'); }
+
+	if (lower.includes('mercury-3') || lower.includes('mercury3')) { return toFallback(openSourceModelOptions_assumingOAICompat, 'mercury3'); }
 
 	// MiniMax (M3 = 1M ctx, multimodal, toggleable thinking; M2 = thinking, 204k). Recognized across ANY
 	// openai-compatible provider (built-in aggregators + dynamic .vibe/providers.json) so vision/reasoning/

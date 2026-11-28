@@ -400,6 +400,33 @@ suite('builtin model profiles — имя на проводе, профиль, п
 		]);
 	});
 
+	test('Mercury 3: профиль вендора у файлового OpenAI-совместимого провайдера', () => {
+		const caps = getModelCapabilities('openAICompatible', 'mercury-3', undefined);
+		const reasoning = caps.reasoningCapabilities || undefined;
+		const slider = reasoning?.reasoningSlider?.type === 'effort_slider' ? reasoning.reasoningSlider : undefined;
+		assert.deepStrictEqual({
+			recognized: caps.recognizedModelName,
+			window: caps.contextWindow,
+			output: caps.reservedOutputTokenSpace,
+			cost: caps.cost,
+			vision: caps.supportsVision,
+			tools: caps.specialToolFormat,
+			canTurnOff: reasoning?.canTurnOffReasoning,
+			levels: slider?.values,
+			default: slider?.default,
+		}, {
+			recognized: 'mercury3',
+			window: 1_000_000,
+			output: 131_072,
+			cost: { input: 0.20, cache_read: 0.02, output: 0.70 },
+			vision: false,
+			tools: 'openai-style',
+			canTurnOff: false,
+			levels: ['instant', 'low', 'medium', 'high'],
+			default: 'medium',
+		});
+	});
+
 	/**
 	 * Свои профили вместо соседних: без них `qwen4-max` падал в qwen3 и считался по чужой цене,
 	 * а `gemini-4-hydrogen` брал аргоновские $2/$10 — вендор называет другие числа (сводки 19.11 и 12.11)
