@@ -5,6 +5,7 @@
 
 
 import { vibeLog } from '../../../../common/vibeLog.js';
+import { classifyClipboardPaste } from '../../../../common/clipboardPasteRouting.js';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAccessor } from '../util/services.js';
 import { tooltipProps, LIST_ROW_TOOLTIP_DELAY_MS } from '../util/tooltipProps.js';
@@ -324,7 +325,7 @@ export const VibeModalSimple: React.FC<{ entry: VibeModalQueueEntry }> = ({ entr
 								value={inputValue}
 								onChange={e => setInputValue(e.target.value)}
 								onKeyDown={onInputKeyDown}
-								onPaste={imageInput ? (e => { const files = Array.from(e.clipboardData?.files ?? []).filter(f => f.type.startsWith('image/') || f.type === 'application/pdf'); if (files.length) { e.preventDefault(); addAttachmentFiles(e.clipboardData.files); } }) : undefined}
+							onPaste={imageInput ? (e => { const all = Array.from(e.clipboardData?.files ?? []); const decision = classifyClipboardPaste({ types: Array.from(e.clipboardData?.types ?? []), fileCount: all.length }); if (decision.action !== 'attach-files') { return; } e.preventDefault(); if (all.some(f => f.type.startsWith('image/') || f.type === 'application/pdf')) { addAttachmentFiles(e.clipboardData.files); } }) : undefined}
 								onDrop={imageInput ? (e => { if (e.dataTransfer?.files?.length) { e.preventDefault(); addAttachmentFiles(e.dataTransfer.files); } }) : undefined}
 								onDragOver={imageInput ? (e => e.preventDefault()) : undefined}
 								aria-invalid={!!validationError}
@@ -338,7 +339,7 @@ export const VibeModalSimple: React.FC<{ entry: VibeModalQueueEntry }> = ({ entr
 								value={inputValue}
 								onChange={e => setInputValue(e.target.value)}
 								onKeyDown={onInputKeyDown}
-								onPaste={imageInput ? (e => { const files = Array.from(e.clipboardData?.files ?? []).filter(f => f.type.startsWith('image/') || f.type === 'application/pdf'); if (files.length) { e.preventDefault(); addAttachmentFiles(e.clipboardData.files); } }) : undefined}
+							onPaste={imageInput ? (e => { const all = Array.from(e.clipboardData?.files ?? []); const decision = classifyClipboardPaste({ types: Array.from(e.clipboardData?.types ?? []), fileCount: all.length }); if (decision.action !== 'attach-files') { return; } e.preventDefault(); if (all.some(f => f.type.startsWith('image/') || f.type === 'application/pdf')) { addAttachmentFiles(e.clipboardData.files); } }) : undefined}
 								aria-invalid={!!validationError}
 							/>
 						)}

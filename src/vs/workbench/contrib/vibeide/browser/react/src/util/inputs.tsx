@@ -6,6 +6,7 @@
 
 import { vibeLog } from '../../../../common/vibeLog.js';
 import { findChatCommandSpans } from '../../../../common/chatSlashCommands.js';
+import { classifyClipboardPaste } from '../../../../common/clipboardPasteRouting.js';
 import React, { forwardRef, ForwardRefExoticComponent, Fragment, MutableRefObject, RefAttributes, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useAccessor } from './services.js';
@@ -889,15 +890,24 @@ export const VibeInputBox2 = forwardRef<HTMLTextAreaElement, InputBox2Props>(fun
 
 			onPaste={useCallback((e: React.ClipboardEvent<HTMLTextAreaElement>) => {
 				if (!onPasteFiles) {return;}
-				const items = Array.from(e.clipboardData?.items || []);
+				const data = e.clipboardData;
+				const items = Array.from(data?.items || []);
 				const files: File[] = [];
 				for (const item of items) {
-					if (item.kind === 'file' && (item.type.startsWith('image/') || item.type === 'application/pdf')) {
+					// Берём любой файл из буфера: тип решает routeAttachmentFiles, а не этот обработчик.
+					if (item.kind === 'file') {
 						const f = item.getAsFile();
 						if (f) {files.push(f);}
 					}
 				}
-				if (files.length > 0) {
+				if (files.length === 0) {
+					files.push(...Array.from(data?.files || []));
+				}
+				// Единый контракт вставки: файлы > text/uri-list > текст.
+				// attach-uri здесь не гасим и не разбираем: uri-list превращает в пути композер чата
+				// выше по дереву (иначе обработчик разошёлся бы с ним копией). paste-text — обычная вставка.
+				const decision = classifyClipboardPaste({ types: Array.from(data?.types || []), fileCount: files.length });
+				if (decision.action === 'attach-files') {
 					e.preventDefault();
 					onPasteFiles(files);
 				}

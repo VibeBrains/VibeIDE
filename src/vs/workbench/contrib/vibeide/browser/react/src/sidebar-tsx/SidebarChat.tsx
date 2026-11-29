@@ -5,6 +5,8 @@
 
 
 import { vibeLog } from '../../../../common/vibeLog.js';
+import { classifyClipboardPaste } from '../../../../common/clipboardPasteRouting.js';
+import { describeMissingFileRu } from '../../../../common/chatLinkRouting.js';
 import { resolveVoiceButtonPhase, voiceButtonCancelsOnEscape, voiceButtonClickAction, voiceButtonTooltip } from '../../../../common/voice/vibeVoiceButtonState.js';
 import React, { ButtonHTMLAttributes, FormEvent, FormHTMLAttributes, Fragment, KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
@@ -1714,15 +1716,45 @@ export const VibeChatArea: React.FC<VibeideChatAreaProps> = ({
 		void routeAndDispatch(files);
 	};
 
-	// Текстовая area забирает только картинки/PDF и в этом случае зовёт preventDefault. Всё, что она
-	// не взяла (текст, архив, бинарник), всплывает сюда — иначе такой файл терялся бы молча ещё до
-	// роутера. Гард по defaultPrevented не даёт обработать один и тот же файл дважды.
+	// Путь из uri-list → File: читаем содержимое через IFileService и отдаём в тот же routeAttachmentFiles.
+	// Так «копировать файл» из проводника (text/uri-list без files) становится вложением, а не теряется.
+	const handlePasteUris = (paths: string[]) => {
+		if (paths.length === 0) { return; }
+		void (async () => {
+			const fileService = accessor.get('IFileService');
+			const files: File[] = [];
+			for (const path of paths) {
+				try {
+					const content = await fileService.readFile(URI.file(path));
+					const name = path.split(/[\\/]/).pop() || path;
+					files.push(new globalThis.File([content.value.toString()], name, { type: 'text/plain' }));
+				} catch {
+					// Путь был в буфере, но файла нет: сообщаем по-русски, а не молчим.
+					accessor.get('INotificationService').warn(describeMissingFileRu(path));
+				}
+			}
+			if (files.length > 0) { await routeAndDispatch(files); }
+		})();
+	};
+
+	// Тот же classify, что и у textarea: files > text/uri-list > текст. Гард по defaultPrevented не
+	// даёт обработать одну вставку дважды — файлы textarea уже забрала выше.
 	const handleComposerPaste = (e: React.ClipboardEvent) => {
 		if (e.defaultPrevented) { return; }
-		const files = Array.from(e.clipboardData?.files || []);
-		if (files.length === 0) { return; }
-		e.preventDefault();
-		handlePasteFiles(files);
+		const data = e.clipboardData;
+		const files = Array.from(data?.files || []);
+		const decision = classifyClipboardPaste({ types: Array.from(data?.types || []), fileCount: files.length });
+		if (decision.action === 'attach-files') {
+			e.preventDefault();
+			handlePasteFiles(files);
+			return;
+		}
+		if (decision.action === 'attach-uri') {
+			const paths = filePathsFromUriList(data?.getData('text/uri-list') || '');
+			if (paths.length === 0) { return; }
+			e.preventDefault();
+			handlePasteUris(paths);
+		}
 	};
 
 	return (
@@ -2011,24 +2043,83 @@ export const voidOpenFileFn = (
 		};
 	}
 
-	// open the file
-	commandService.executeCommand('vscode.open', uri).then(() => {
+	// Файл проверяем до открытия: отсутствующий путь иначе молчит или открывает пустую вкладку.
+	Promise.resolve(accessor.get('IFileService').exists(uri)).then(exists => {
+		if (!exists) {
+			accessor.get('INotificationService').warn(describeMissingFileRu(uri.fsPath));
+			return undefined;
+		}
 
-		// select the text
-		setTimeout(() => {
-			if (!editorSelection) {return;}
+		// open the file
+		return commandService.executeCommand('vscode.open', uri).then(() => {
 
-			const editor = editorService.getActiveCodeEditor();
-			if (!editor) {return;}
+			// select the text
+			setTimeout(() => {
+				if (!editorSelection) {return;}
 
-			editor.setSelection(editorSelection);
-			editor.revealRange(editorSelection, ScrollType.Immediate);
+				const editor = editorService.getActiveCodeEditor();
+				if (!editor) {return;}
 
-		}, 50); // needed when document was just opened and needs to initialize
+				editor.setSelection(editorSelection);
+				editor.revealRange(editorSelection, ScrollType.Immediate);
 
+			}, 50); // needed when document was just opened and needs to initialize
+
+		});
+	}).catch((err: unknown) => {
+		// Открытие может упасть и после успешного exists: нет редактора под тип, отвалился FS.
+		accessor.get('INotificationService').warn(describeMissingFileRu(uri.fsPath));
+		vibeLog.warn('SidebarChat', `[voidOpenFileFn] open failed: ${err instanceof Error ? err.message : String(err)}`);
 	});
 
 };
+
+/**
+ * Одна строка `text/uri-list` → абсолютный путь. Поддержаны `file://…`,
+ * `vscode-file://vscode-app/…` и уже абсолютные POSIX-пути; `#`-комментарии и чужие схемы
+ * отбрасываются, percent-encoding раскодируется (битая последовательность остаётся как есть).
+ */
+export function uriListEntryToAbsolutePath(entry: string): string | undefined {
+	const raw = typeof entry === 'string' ? entry.trim() : '';
+	if (raw.length === 0 || raw.startsWith('#')) { return undefined; }
+
+	const lower = raw.toLowerCase();
+	let path: string | undefined;
+	if (lower.startsWith('vscode-file://vscode-app/')) {
+		path = raw.substring('vscode-file://vscode-app'.length);
+	} else if (lower.startsWith('file://')) {
+		path = raw.substring('file://'.length);
+	} else if (raw.startsWith('/') && !raw.startsWith('//')) {
+		path = raw;
+	}
+	if (path === undefined) { return undefined; }
+
+	// ?query/#fragment встречаются только у URL-форм; у голого пути `#` отсечён выше
+	const query = path.indexOf('?');
+	if (query !== -1) { path = path.substring(0, query); }
+	const fragment = path.indexOf('#');
+	if (fragment !== -1) { path = path.substring(0, fragment); }
+	// `file:///C:/…` → `C:/…`: диск Windows не должен получить ведущий слэш
+	if (/^\/[a-zA-Z]:[\\/]/.test(path)) { path = path.substring(1); }
+	if (path.length === 0 || path === '/') { return undefined; }
+
+	try {
+		return decodeURIComponent(path);
+	} catch {
+		return path;
+	}
+}
+
+/** Все абсолютные пути из `text/uri-list` — без дублей, в порядке появления. */
+export function filePathsFromUriList(raw: string): string[] {
+	const result: string[] = [];
+	if (typeof raw !== 'string') { return result; }
+	for (const line of raw.split(/\r?\n/)) {
+		const path = uriListEntryToAbsolutePath(line);
+		if (path !== undefined && result.indexOf(path) === -1) { result.push(path); }
+	}
+	return result;
+}
 
 
 export const SelectedFiles = (
