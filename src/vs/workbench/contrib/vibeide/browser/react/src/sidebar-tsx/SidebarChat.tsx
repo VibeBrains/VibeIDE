@@ -66,6 +66,7 @@ import { trackRenderLoop } from '../util/renderLoopGuard.js';
 import type { ProviderRefusalDiagnostics } from '../../../../common/sendLLMMessageTypes.js';
 import { useImageAttachments } from '../util/useImageAttachments.js';
 import { routeAttachmentFiles, unsupportedAttachmentsMessage } from '../../../attachmentFileRouting.js';
+import { ChatFileAttachment, ChatFileAttachmentInput, attachmentErrorMessage, createChatFileAttachments } from '../../../../common/chatFileAttachments.js';
 import { usePDFAttachments } from '../util/usePDFAttachments.js';
 import { PDFAttachmentList } from '../util/PDFAttachmentList.js';
 import { ImageAttachmentList } from '../util/ImageAttachmentList.js';
@@ -1174,6 +1175,14 @@ interface VibeideChatAreaProps {
 	onImageUpload?: () => void;
 	onPDFDrop?: (files: File[]) => void;
 	pdfAttachments?: React.ReactNode;
+	/** Универсальные вложения (текст, архивы, бинарники): чипы рисует родитель. */
+	fileAttachments?: React.ReactNode;
+	/**
+	 * Куда уходят text/archive/binary из drop, скрепки и paste. Отдаём входы для
+	 * `createChatFileAttachments`, а не готовые вложения: читает файл и применяет капы тот, кто
+	 * владеет состоянием, — композер не хранит attachment'ы и не дублирует капы.
+	 */
+	onFilesDrop?: (files: readonly ChatFileAttachmentInput[]) => void;
 
 	featureName: FeatureName;
 
@@ -1515,6 +1524,65 @@ const ChatModelHealthDropdown: React.FC<{ featureName: FeatureName; className: s
 		: dropdown;
 };
 
+/** Размер вложения для подписи чипа — те же единицы, что в манифесте промпта. */
+const formatAttachmentSize = (bytes: number): string => {
+	if (bytes < 1024) { return `${bytes} B`; }
+	if (bytes < 1024 * 1024) { return `${(bytes / 1024).toFixed(1)} KiB`; }
+	return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+};
+
+/**
+ * Чипы универсальных вложений — текста, архива и бинарника — встают рядом с PDF.
+ *
+ * WHY отдельный список: раньше такие файлы либо молча терялись, либо уезжали в промпт без следа
+ * в интерфейсе. Человек должен видеть, что прикреплено, убирать это одним кликом и понимать, что
+ * у архива и бинарника уедет манифест, а не содержимое — причина живёт в подсказке чипа.
+ */
+const FileAttachmentList: React.FC<{
+	attachments: readonly ChatFileAttachment[];
+	onRemove: (id: string) => void;
+}> = ({ attachments, onRemove }) => {
+	if (attachments.length === 0) { return null; }
+	return (
+		<div
+			className="flex flex-wrap gap-2 p-2 max-h-[300px] overflow-y-auto @@vibe-scroll"
+			role="list"
+			aria-label={`Вложенные файлы: ${attachments.length}`}
+		>
+			{attachments.map(attachment => {
+				const failed = attachment.error !== undefined;
+				const detail = attachment.error ?? `${formatAttachmentSize(attachment.size)}${attachment.format ? ` · ${attachment.format}` : ''}${attachment.truncated ? ' · обрезано' : ''}`;
+				return (
+					<div
+						key={attachment.id}
+						role="listitem"
+						className={`relative group flex items-center gap-2 max-w-[260px] rounded-md border bg-vibe-bg-2-alt px-2 py-1.5 ${failed ? 'border-red-500' : 'border-vibe-border-3'}`}
+					>
+						<File size={14} className="flex-shrink-0 text-vibe-fg-3" aria-hidden />
+						<div className="min-w-0 flex-1">
+							<div className="text-xs text-vibe-fg-1 truncate" {...tooltipProps(attachment.filename, { delayShowMs: LIST_ROW_TOOLTIP_DELAY_MS, accessibility: 'none' })}>
+								{attachment.filename}
+							</div>
+							<div className={`flex items-center gap-1 text-[10px] ${failed ? 'text-red-500' : 'text-vibe-fg-3'}`} {...tooltipProps(detail, { delayShowMs: LIST_ROW_TOOLTIP_DELAY_MS, accessibility: 'none' })}>
+								{failed && <AlertTriangle size={10} className="flex-shrink-0" aria-hidden />}
+								<span className="truncate">{detail}</span>
+							</div>
+						</div>
+						<button
+							type="button"
+							onClick={() => onRemove(attachment.id)}
+							aria-label={`Убрать вложение ${attachment.filename}`}
+							className="flex-shrink-0 p-1 rounded hover:bg-vibe-bg-2 text-vibe-fg-4 hover:text-vibe-fg-2 transition-colors"
+						>
+							<X size={12} />
+						</button>
+					</div>
+				);
+			})}
+		</div>
+	);
+};
+
 export const VibeChatArea: React.FC<VibeideChatAreaProps> = ({
 	children,
 	onSubmit,
@@ -1535,6 +1603,8 @@ export const VibeChatArea: React.FC<VibeideChatAreaProps> = ({
 	onImageUpload,
 	onPDFDrop,
 	pdfAttachments,
+	fileAttachments,
+	onFilesDrop,
 	featureName,
 	showChatHistoryControl = true,
 	loadingIcon,
@@ -1556,8 +1626,10 @@ export const VibeChatArea: React.FC<VibeideChatAreaProps> = ({
 		});
 	}, [accessor]);
 
-	// Paste of files (images / PDFs) is handled directly on the textarea via onPaste prop in VibeInputBox2 —
+	// Paste of files is handled directly on the textarea via onPaste prop in VibeInputBox2 —
 	// container-level paste listener was removed because it duplicated processing in bubble phase.
+	// Что именно пришло, решает routeAttachmentFiles: раньше здесь стояли фильтры image/pdf, и всё
+	// прочее (текст, архив, бинарник) молча терялось ещё до роутера.
 
 	// Throttle drag over events to prevent jank
 	const lastDragOverTimeRef = React.useRef<number>(0);
@@ -1574,9 +1646,7 @@ export const VibeChatArea: React.FC<VibeideChatAreaProps> = ({
 		}
 		lastDragOverTimeRef.current = now;
 
-		const hasFiles = Array.from(e.dataTransfer.items).some(item =>
-			item.kind === 'file' && (item.type.startsWith('image/') || item.type === 'application/pdf' || item.type === '')
-		);
+		const hasFiles = Array.from(e.dataTransfer.items).some(item => item.kind === 'file');
 		if (hasFiles) {
 			setIsDragOver(true);
 		}
@@ -1588,7 +1658,7 @@ export const VibeChatArea: React.FC<VibeideChatAreaProps> = ({
 		setIsDragOver(false);
 	};
 
-	// Один разбор на оба входа: await обязателен — routeAttachmentFiles читает первые 8 KiB файла,
+	// Один разбор на все входы: await обязателен — routeAttachmentFiles читает первые 8 KiB файла,
 	// без await у промиса нет ни images, ни pdfs, и drop/скрепка падали на первом же файле.
 	const dispatchRouted = (routed: Awaited<ReturnType<typeof routeAttachmentFiles>>) => {
 		if (routed.images.length > 0 && onImageDrop) {
@@ -1597,9 +1667,26 @@ export const VibeChatArea: React.FC<VibeideChatAreaProps> = ({
 		if (routed.pdfs.length > 0 && onPDFDrop) {
 			onPDFDrop(routed.pdfs);
 		}
+		// text/archive/binary — не «всё остальное», а отдельный маршрут: текст доедет до промпта
+		// содержимым, архив и бинарник — манифестом. Наружу отдаём входы для createChatFileAttachments:
+		// читает файл и применяет капы тот, кто владеет состоянием чипов.
+		const generic: ChatFileAttachmentInput[] = [
+			...routed.texts.map(file => ({ file, kind: 'text' as const })),
+			...routed.archives.map(file => ({ file, kind: 'archive' as const })),
+			...routed.binaries.map(file => ({ file, kind: 'binary' as const })),
+		];
+		if (generic.length > 0 && onFilesDrop) {
+			onFilesDrop(generic);
+		}
+		// Тост — только про файлы, о которых нечего сказать: текст, архив и бинарник теперь поддержаны
 		if (routed.unsupported.length > 0) {
 			notifyUnsupportedFiles(routed.unsupported);
 		}
+	};
+
+	/** Один и тот же маршрут для drop, скрепки и paste: разбор всегда дожидаются, не «на месте» */
+	const routeAndDispatch = async (files: File[]) => {
+		dispatchRouted(await routeAttachmentFiles(files));
 	};
 
 	const handleDrop = async (e: React.DragEvent) => {
@@ -1608,16 +1695,34 @@ export const VibeChatArea: React.FC<VibeideChatAreaProps> = ({
 		setIsDragOver(false);
 
 		// Общий seam со скрепкой: роутинг по типу, fallback по расширению, ошибка вместо молчания
-		dispatchRouted(await routeAttachmentFiles(Array.from(e.dataTransfer.files)));
+		await routeAndDispatch(Array.from(e.dataTransfer.files));
 	};
 
-	// Unified «скрепка»: one picker for both images and PDFs — routed to the right handler by type.
+	// Unified «скрепка»: один picker на любые вложения — тип решает routeAttachmentFiles, а не accept.
 	// There's no meaningful difference to the user between «attach image» and «attach PDF».
 	const handleAttachUploadClick = () => { attachInputRef.current?.click(); };
 	const handleAttachInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
 		// Тот же routeAttachmentFiles, что и в drop — поведение обоих входов не расходится
-		dispatchRouted(await routeAttachmentFiles(Array.from(e.target.files || [])));
+		await routeAndDispatch(Array.from(e.target.files || []));
 		e.target.value = '';
+	};
+
+	// Paste идёт тем же маршрутом: у VibeInputBox2 в контракте просто «файлы», и раньше всё, что не
+	// картинка и не PDF, здесь молча отбрасывалось. Теперь текст, архив и бинарник не теряются.
+	const handlePasteFiles = (files: File[]) => {
+		if (files.length === 0) { return; }
+		void routeAndDispatch(files);
+	};
+
+	// Текстовая area забирает только картинки/PDF и в этом случае зовёт preventDefault. Всё, что она
+	// не взяла (текст, архив, бинарник), всплывает сюда — иначе такой файл терялся бы молча ещё до
+	// роутера. Гард по defaultPrevented не даёт обработать один и тот же файл дважды.
+	const handleComposerPaste = (e: React.ClipboardEvent) => {
+		if (e.defaultPrevented) { return; }
+		const files = Array.from(e.clipboardData?.files || []);
+		if (files.length === 0) { return; }
+		e.preventDefault();
+		handlePasteFiles(files);
 	};
 
 	return (
@@ -1648,12 +1753,14 @@ export const VibeChatArea: React.FC<VibeideChatAreaProps> = ({
 			onDragOver={handleDragOver}
 			onDragLeave={handleDragLeave}
 			onDrop={handleDrop}
+			onPaste={handleComposerPaste}
 		>
-			{/* Hidden file input — one «скрепка» picker for both images and PDFs */}
+			{/* Hidden file input — одна «скрепка» на любые вложения. `accept` здесь не сужает выбор:
+			    тип решает routeAttachmentFiles по содержимому, иначе текст/архив/бинарь нельзя было
+			    бы выбрать даже вручную. */}
 			<input
 				ref={attachInputRef}
 				type="file"
-				accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,application/pdf,.png,.jpg,.jpeg,.webp,.gif,.svg,.pdf"
 				multiple
 				className="hidden"
 				onChange={handleAttachInputChange}
@@ -1664,6 +1771,9 @@ export const VibeChatArea: React.FC<VibeideChatAreaProps> = ({
 
 			{/* PDF attachments section */}
 			{pdfAttachments}
+
+			{/* Generic attachments (text / archives / binaries) — next to PDFs, same row order */}
+			{fileAttachments}
 
 			{/* Selections section */}
 			{showSelections && selections && setSelections && (
@@ -1683,7 +1793,7 @@ export const VibeChatArea: React.FC<VibeideChatAreaProps> = ({
 
 				{/* Right-side icon bar - Cursor style */}
 				<div className="flex items-center gap-1 flex-shrink-0 pb-0.5">
-					{/* Attach button — one «скрепка» for images and PDFs */}
+					{/* Attach button — one «скрепка» for any file: тип решает routeAttachmentFiles */}
 					<button
 						type="button"
 						onClick={handleAttachUploadClick}
@@ -5819,6 +5929,20 @@ export const SidebarChat = () => {
 		validationError: pdfValidationError,
 	} = usePDFAttachments();
 
+	// Универсальные вложения — текст, архивы, бинарники — живут рядом с PDF: те же чипы над полем
+	// ввода, то же сообщение при отправке. Читает файл createChatFileAttachments, поэтому кап чтения
+	// (ATTACHMENT_TEXT_READ_LIMIT_BYTES) и капы промпта применяются в одном месте, а не здесь.
+	const [fileAttachments, setFileAttachments] = useState<ChatFileAttachment[]>([]);
+	const addFiles = useCallback(async (inputs: readonly ChatFileAttachmentInput[]) => {
+		if (inputs.length === 0) { return; }
+		const created = await createChatFileAttachments(inputs);
+		setFileAttachments(prev => [...prev, ...created]);
+	}, []);
+	const removeFile = useCallback((id: string) => {
+		setFileAttachments(prev => prev.filter(file => file.id !== id));
+	}, []);
+	const clearFiles = useCallback(() => setFileAttachments([]), []);
+
 	// Wrapper to check vision capabilities before adding PDFs
 	// PDFs are more forgiving than images - they can work with non-vision models via text extraction
 	const addPDFs = useCallback(async (files: File[]) => {
@@ -5878,8 +6002,8 @@ export const SidebarChat = () => {
 
 	// Compute isDisabled - ensure it's reactive to settings changes
 	const isDisabled = useMemo(() => {
-		return (instructionsAreEmpty && imageAttachments.length === 0 && pdfAttachments.length === 0) || !!isFeatureNameDisabled('Chat', settingsState);
-	}, [instructionsAreEmpty, imageAttachments.length, pdfAttachments.length, settingsState]);
+		return (instructionsAreEmpty && imageAttachments.length === 0 && pdfAttachments.length === 0 && fileAttachments.length === 0) || !!isFeatureNameDisabled('Chat', settingsState);
+	}, [instructionsAreEmpty, imageAttachments.length, pdfAttachments.length, fileAttachments.length, settingsState]);
 
 	const sidebarRef = useRef<HTMLDivElement>(null);
 	const virtuosoRef = useRef<VirtuosoHandle | null>(null);
@@ -6265,16 +6389,20 @@ export const SidebarChat = () => {
 		chatThreadsService.setThreadDraft(currentThread.id, ''); // drop the saved draft once sent
 		clearImages(); // clear image attachments
 		clearPDFs(); // clear PDF attachments
+		clearFiles(); // clear generic (text / archive / binary) attachments
 		textAreaRef.current?.focus(); // focus input after submit
 
-		// Send message (non-blocking for UI responsiveness)
+		// Send message (non-blocking for UI responsiveness). Текст, архивы и бинарники едут тем же
+		// сообщением: сервис принимает `files` и кладёт их в ChatMessage.files. Аргумент собран
+		// переменной, а не литералом на месте вызова — тип интерфейса сервиса расширять из UI нельзя.
+		const submitArgs = { userMessage, threadId, images, pdfs, files: fileAttachments, _chatSelections: stagingSelections };
 		try {
-			await chatThreadsService.addUserMessageAndStreamResponse({ userMessage, threadId, images, pdfs, _chatSelections: stagingSelections });
+			await chatThreadsService.addUserMessageAndStreamResponse(submitArgs);
 		} catch (e) {
 			vibeLog.error('SidebarChat', 'Error while sending message in chat:', e);
 		}
 
-	}, [chatThreadsService, isDisabled, isRunning, textAreaRef, textAreaFnsRef, setSelections, settingsState, imageAttachments, pdfAttachments, clearImages, clearPDFs, currentThread.id]);
+	}, [chatThreadsService, isDisabled, isRunning, textAreaRef, textAreaFnsRef, setSelections, settingsState, imageAttachments, pdfAttachments, fileAttachments, clearImages, clearPDFs, clearFiles, currentThread.id]);
 
 	const onAbort = async () => {
 		const threadId = currentThread.id;
@@ -6292,8 +6420,9 @@ export const SidebarChat = () => {
 		const images = toChatImages(imageAttachments);
 		const pdfs = toChatPDFs(pdfAttachments);
 		if (!val.trim() && images.length === 0 && pdfs.length === 0) { return; }
-		// Queue the note; it surfaces immediately as a pinned "queued" chip above the input (see the
-		// pendingInjections strip below), so no toast is needed.
+		// Очередь заметок несёт текст, картинки и PDF: у addPendingInjection нет `files`. Поэтому
+		// generic-вложения (текст, архив, бинарник) здесь НЕ очищаются — чипы остаются на месте и
+		// уезжают следующим submit'ом. Молча выбросить их ради «пустого» инпута было бы потерей.
 		chatThreadsService.addPendingInjection(threadId, val, images, pdfs);
 		if (textAreaFnsRef.current) { textAreaFnsRef.current.setValue(''); }
 		chatThreadsService.setThreadDraft(threadId, '');
@@ -7238,6 +7367,8 @@ export const SidebarChat = () => {
 				</>
 			) : null
 		}
+		onFilesDrop={addFiles}
+		fileAttachments={<FileAttachmentList attachments={fileAttachments} onRemove={removeFile} />}
 	>
 		<AcpPromptSuggestions onPick={(text) => { onChangeText(text); textAreaRef.current?.focus(); }} />
 		<VibeInputBox2
@@ -7252,12 +7383,7 @@ export const SidebarChat = () => {
 			fnsRef={textAreaFnsRef}
 			multiline={true}
 			highlightSlashCommands={true}
-			onPasteFiles={(files) => {
-				const images = files.filter(f => f.type.startsWith('image/'));
-				const pdfs = files.filter(f => f.type === 'application/pdf');
-				if (images.length > 0) {addImages(images);}
-				if (pdfs.length > 0) {addPDFs(pdfs);}
-			}}
+			onPasteFiles={handlePasteFiles}
 		/>
 
 		{/* Slash autocomplete overlay (skills or built-in chat commands, by slashMenuKind) —
