@@ -9,6 +9,7 @@ import { VibeideFileSnapshot } from './editCodeServiceTypes.js';
 import { AnthropicReasoning, RawToolParamsObj } from './sendLLMMessageTypes.js';
 import { ToolCallParams, ToolName, ToolResult } from './toolsServiceTypes.js';
 import { AcpToolStatus, IAcpDiff } from './acp/acpProtocol.js';
+import { ChatFileAttachment } from './chatFileAttachments.js';
 
 export type ToolMessage<T extends ToolName> = {
 	role: 'tool';
@@ -247,6 +248,8 @@ export type PendingInjection = {
 	text: string;
 	images?: ChatImageAttachment[];
 	pdfs?: ChatPDFAttachment[];
+	/** Текстовые файлы, архивы и бинарники, приложенные в момент постановки заметки в очередь */
+	files?: ChatFileAttachment[];
 };
 
 /** Одна накопленная правка: место на странице плюс словесное «что не так». */
@@ -330,6 +333,7 @@ export type ChatMessage =
 		selections: StagingSelectionItem[] | null; // the user's selection
 		images?: ChatImageAttachment[]; // image attachments
 		pdfs?: ChatPDFAttachment[]; // PDF attachments
+		files?: ChatFileAttachment[]; // прочие вложения: текст, архивы, бинарники (манифест)
 		pinned?: boolean; // pin-context: honored by budget-fill truncation; setter (UI) pending
 		// System-injected corrective («⚙️ Авто-продолжение…», XML-repair nudge): carries NO user
 		// intent. Excluded from "user turn" counting in context-compaction windows (Step A.5 /

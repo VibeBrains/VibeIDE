@@ -67,6 +67,7 @@ import { traceAgentStep } from '../common/agentTurnTrace.js';
 import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { ILanguageFeaturesService } from '../../../../editor/common/services/languageFeatures.js';
 import { ChatMessage, ChatImageAttachment, ChatPDFAttachment, CheckpointEntry, CodespanLocationLink, StagingSelectionItem, ToolMessage, PlanMessage, PlanStep, StepStatus, ReviewMessage, PendingInjection, ReviewChecklist, ReviewChecklistItem, EditBatch, EditBatchItem, normalizePendingInjections, ScoutLead, ScoutMessage } from '../common/chatThreadServiceTypes.js';
+import { ChatFileAttachment, buildAttachmentPromptBlocks } from '../common/chatFileAttachments.js';
 import { refusedToolMessage } from '../common/toolRefusal.js';
 import { ThreadRunTracker } from '../common/chatRunOutcome.js';
 import { trimThreadMessages, capToolResultSizes } from '../common/chatThreadTrim.js';
@@ -9492,7 +9493,7 @@ We only need to do it for files that were edited since `from`, ie files between 
 		return 'gate';
 	}
 
-	private async _addUserMessageAndStreamResponse({ userMessage, _chatSelections, threadId, images, pdfs, noPlan, displayContent, forceScout }: { userMessage: string; _chatSelections?: StagingSelectionItem[]; threadId: string; images?: ChatImageAttachment[]; pdfs?: ChatPDFAttachment[]; noPlan?: boolean; displayContent?: string; forceScout?: boolean }) {
+	private async _addUserMessageAndStreamResponse({ userMessage, _chatSelections, threadId, images, pdfs, files, noPlan, displayContent, forceScout }: { userMessage: string; _chatSelections?: StagingSelectionItem[]; threadId: string; images?: ChatImageAttachment[]; pdfs?: ChatPDFAttachment[]; files?: ChatFileAttachment[]; noPlan?: boolean; displayContent?: string; forceScout?: boolean }) {
 		traceAgentStep({ threadId, kind: 'turn-start' });
 		const thread = this.state.allThreads[threadId];
 		if (!thread) { return; } // should never happen
@@ -9507,9 +9508,12 @@ We only need to do it for files that were edited since `from`, ie files between 
 			if (thread.messages[thread.messages.length - 1]?.role !== 'checkpoint') {
 				await this._addUserCheckpoint({ threadId });
 			}
+			// Текст/архивы/бинарники доезжают до внешнего агента тем же общим блоком, что и в родном чате:
+			// текст — очищенный и в рамке данных, архив и бинарник — манифестом без сырых байтов
+			const agentAttachmentBlocks = buildAttachmentPromptBlocks(files, (content, label) => this._promptGuard.sanitizeFileContent(content, label));
 			this._wrapRunAgentToNotify(this._acpRunner.send({
 				threadId,
-				text: userMessage,
+				text: agentAttachmentBlocks ? `${userMessage}\n\n${agentAttachmentBlocks}` : userMessage,
 				displayContent: displayContent || userMessage,
 				selections: _chatSelections ?? thread.state.stagingSelections,
 				images,
@@ -9657,7 +9661,16 @@ We only need to do it for files that were edited since `from`, ie files between 
 			}
 		}
 
-		const userHistoryElt: ChatMessage = { role: 'user', content: userMessageContent, displayContent: displayContent || instructions, selections: currSelns, images, pdfs, state: defaultMessageState };
+		// Текстовые файлы (и манифесты архивов/бинарников) идут в тот же промпт, что и сообщение:
+		// один общий блок, текст — через PromptGuard и в рамке данных, без сырых байтов
+		if (files && files.length > 0) {
+			const attachmentBlocks = buildAttachmentPromptBlocks(files, (content, label) => this._promptGuard.sanitizeFileContent(content, label));
+			if (attachmentBlocks) {
+				userMessageContent += '\n\n' + attachmentBlocks;
+			}
+		}
+
+		const userHistoryElt: ChatMessage = { role: 'user', content: userMessageContent, displayContent: displayContent || instructions, selections: currSelns, images, pdfs, files, state: defaultMessageState };
 		this._addMessageToThread(threadId, userHistoryElt);
 
 		this._setThreadState(threadId, { currCheckpointIdx: null }); // no longer at a checkpoint because started streaming
@@ -9823,7 +9836,7 @@ We only need to do it for files that were edited since `from`, ie files between 
 	}
 
 
-	async addUserMessageAndStreamResponse({ userMessage, _chatSelections, threadId, images, pdfs, noPlan, displayContent, forceScout }: { userMessage: string; _chatSelections?: StagingSelectionItem[]; threadId: string; images?: ChatImageAttachment[]; pdfs?: ChatPDFAttachment[]; noPlan?: boolean; displayContent?: string; forceScout?: boolean }) {
+	async addUserMessageAndStreamResponse({ userMessage, _chatSelections, threadId, images, pdfs, files, noPlan, displayContent, forceScout }: { userMessage: string; _chatSelections?: StagingSelectionItem[]; threadId: string; images?: ChatImageAttachment[]; pdfs?: ChatPDFAttachment[]; files?: ChatFileAttachment[]; noPlan?: boolean; displayContent?: string; forceScout?: boolean }) {
 		const thread = this.state.allThreads[threadId];
 		if (!thread) { return; }
 
@@ -9847,7 +9860,7 @@ We only need to do it for files that were edited since `from`, ie files between 
 
 
 		// Now call the original method to add the user message and stream the response
-		await this._addUserMessageAndStreamResponse({ userMessage, _chatSelections, threadId, images, pdfs, noPlan, displayContent, forceScout });
+		await this._addUserMessageAndStreamResponse({ userMessage, _chatSelections, threadId, images, pdfs, files, noPlan, displayContent, forceScout });
 
 		// Safety net for a run that ended without clearing its state (unless it awaits user approval)
 		// Checked once the run has settled: the call above returns as soon as the run is launched
