@@ -68,6 +68,8 @@ import { VIBE_VIDEO_CHANNEL } from '../common/video/vibeVideoTypes.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { VIBE_OCR_CHANNEL } from '../common/imageQA/ocrTransport.js';
 import { VibeOcrChannel } from './ocrChannel.js';
+import { ArchiveInspectorMainService } from './archiveInspectorMainService.js';
+import { VIBE_ARCHIVE_INSPECTOR_CHANNEL } from '../common/archiveInspector.js';
 import { ILifecycleMainService } from '../../../../platform/lifecycle/electron-main/lifecycleMainService.js';
 import { IWindowsMainService } from '../../../../platform/windows/electron-main/windows.js';
 
@@ -124,6 +126,16 @@ export function registerVibeideMainProcessChannels(
 		accessor.get(ILogService),
 	));
 	mainProcessElectronServer.registerChannel(VIBE_SUBSCRIPTION_QUOTA_CHANNEL, ProxyChannel.fromService(new VibeSubscriptionQuotaMainService(), disposables));
+
+	// Архивы читаются здесь: yauzl/tar и системный 7z/7zz живут в Node, окно их не имеет. Содержимое
+	// остаётся в памяти (капы в common/archiveInspector.ts), дерево на диск пользователя не пишется —
+	// временный файл лежит в собственном каталоге os.tmpdir() и удаляется в finally.
+	mainProcessElectronServer.registerChannel(
+		VIBE_ARCHIVE_INSPECTOR_CHANNEL,
+		ProxyChannel.fromService(new ArchiveInspectorMainService({
+			log: message => accessor.get(ILogService).warn(message),
+		}), disposables),
+	);
 
 	const scmService = disposables.add(new VibeideSCMService());
 	mainProcessElectronServer.registerChannel('vibeide-channel-scm', ProxyChannel.fromService(scmService, disposables));
