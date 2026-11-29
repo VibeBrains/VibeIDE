@@ -52,7 +52,7 @@ export type ChatFileAttachment = {
 const DISALLOWED_CONTROLS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
 
 const ARCHIVE_FORMATS: Record<string, string> = {
-	zip: 'zip', 7z: '7z', rar: 'rar', tar: 'tar', gz: 'gzip', gzip: 'gzip', tgz: 'gzip',
+	zip: 'zip', '7z': '7z', rar: 'rar', tar: 'tar', gz: 'gzip', gzip: 'gzip', tgz: 'gzip',
 	tbz: 'bzip2', tbz2: 'bzip2', txz: 'xz', bz2: 'bzip2', xz: 'xz', zst: 'zstd', zstd: 'zstd', jar: 'zip',
 };
 

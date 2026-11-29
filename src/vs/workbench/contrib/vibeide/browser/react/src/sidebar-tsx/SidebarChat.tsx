@@ -6419,17 +6419,16 @@ export const SidebarChat = () => {
 		// they ride the next agent hop instead of being silently dropped.
 		const images = toChatImages(imageAttachments);
 		const pdfs = toChatPDFs(pdfAttachments);
-		if (!val.trim() && images.length === 0 && pdfs.length === 0) { return; }
-		// Очередь заметок несёт текст, картинки и PDF: у addPendingInjection нет `files`. Поэтому
-		// generic-вложения (текст, архив, бинарник) здесь НЕ очищаются — чипы остаются на месте и
-		// уезжают следующим submit'ом. Молча выбросить их ради «пустого» инпута было бы потерей.
-		chatThreadsService.addPendingInjection(threadId, val, images, pdfs);
+		const files = fileAttachments;
+		if (!val.trim() && images.length === 0 && pdfs.length === 0 && files.length === 0) { return; }
+		chatThreadsService.addPendingInjection(threadId, val, images, pdfs, files);
 		if (textAreaFnsRef.current) { textAreaFnsRef.current.setValue(''); }
 		chatThreadsService.setThreadDraft(threadId, '');
 		clearImages(); // clear staged image attachments now they're queued
 		clearPDFs(); // clear staged PDF attachments now they're queued
+		clearFiles();
 		textAreaRef.current?.focus();
-	}, [chatThreadsService, currentThread.id, textAreaRef, textAreaFnsRef, imageAttachments, pdfAttachments, clearImages, clearPDFs]);
+	}, [chatThreadsService, currentThread.id, textAreaRef, textAreaFnsRef, imageAttachments, pdfAttachments, fileAttachments, clearImages, clearPDFs, clearFiles]);
 
 	const keybindingString = accessor.get('IKeybindingService').lookupKeybinding(VIBEIDE_CTRL_L_ACTION_ID)?.getLabel();
 
@@ -7383,7 +7382,12 @@ export const SidebarChat = () => {
 			fnsRef={textAreaFnsRef}
 			multiline={true}
 			highlightSlashCommands={true}
-			onPasteFiles={handlePasteFiles}
+			onPasteFiles={(files) => {
+				const images = files.filter(f => f.type.startsWith('image/'));
+				const pdfs = files.filter(f => f.type === 'application/pdf');
+				if (images.length > 0) {addImages(images);}
+				if (pdfs.length > 0) {addPDFs(pdfs);}
+			}}
 		/>
 
 		{/* Slash autocomplete overlay (skills or built-in chat commands, by slashMenuKind) —

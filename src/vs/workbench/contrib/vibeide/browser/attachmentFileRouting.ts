@@ -47,7 +47,7 @@ const ARCHIVE_EXTENSIONS = new Set([
 ]);
 
 interface Signature {
-	readonly format: string;
+	readonly format?: string;
 	readonly bytes: readonly number[];
 	/** Смещение в сэмпле: у tar магия `ustar` живёт на 257-м байте заголовка */
 	readonly offset?: number;
