@@ -94,6 +94,7 @@ import { IVibeSubagentHandoffStore } from '../../../../common/vibeSubagentHandof
 import { IVibeAcpRegistryService } from '../../../acp/vibeAcpRegistryService.js';
 import { IVibeAcpSessionsService } from '../../../acp/vibeAcpSessionsService.js';
 import { IVibeAcpRegistryImportService } from '../../../../common/acp/vibeAcpRegistryImport.js';
+import { IVibeArchiveInspectorService } from '../../../../common/archiveInspectorService.js';
 
 
 // normally to do this you'd use a useEffect that calls .onDidChangeState(), but useEffect mounts too late and misses initial state changes
@@ -153,11 +154,23 @@ const subagentHandoffListeners: Set<() => void> = new Set();
 // undefined and `<VibeOnboarding>` crashed reading `state.globalSettings`.
 // Reverted to the pre-Z.12.2 behavior. The Z.12.2 hypothesis about subscription
 // leak was a misdiagnosis — bundle-local subscriptions are correct.)
+// Инспектор архива для React: осмотр живёт в главном процессе, здесь только ссылка на службу.
+// В веб-сборке её нет — тогда `getArchiveInspectorService()` отдаёт undefined, и вложение-архив
+// прикрепляется честным манифестом с предупреждением, а не падает.
+let archiveInspectorServiceSvc: IVibeArchiveInspectorService | undefined;
+
+/** Служба осмотра архивов для не-хуковых мест (SidebarChat.addFiles); undefined — нет сборки/IPC */
+export function getArchiveInspectorService(): IVibeArchiveInspectorService | undefined {
+	return archiveInspectorServiceSvc;
+}
+
 export const _registerServices = (accessor: ServicesAccessor) => {
 
 	const disposables: IDisposable[] = [];
 
 	_registerAccessor(accessor);
+
+	archiveInspectorServiceSvc = accessor.get(IVibeArchiveInspectorService);
 
 	const stateServices = {
 		chatThreadsStateService: accessor.get(IChatThreadService),

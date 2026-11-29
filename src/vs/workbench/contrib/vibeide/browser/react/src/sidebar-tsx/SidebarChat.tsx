@@ -5935,7 +5935,14 @@ export const SidebarChat = () => {
 	const [fileAttachments, setFileAttachments] = useState<ChatFileAttachment[]>([]);
 	const addFiles = useCallback(async (inputs: readonly ChatFileAttachmentInput[]) => {
 		if (inputs.length === 0) { return; }
-		const created = await createChatFileAttachments(inputs);
+		// Осмотр архива живёт в главном процессе и приходит через accessor (`getArchiveInspectorService`).
+		// Нет службы (веб-сборка) — файл всё равно прикрепляется, честным манифестом с предупреждением.
+		const { getArchiveInspectorService } = await import('../util/services.js');
+		const archiveInspector = getArchiveInspectorService();
+		const created = await createChatFileAttachments(
+			inputs,
+			archiveInspector ? (filename: string, bytes: Uint8Array) => archiveInspector.inspectArchive(filename, bytes) : undefined,
+		);
 		setFileAttachments(prev => [...prev, ...created]);
 	}, []);
 	const removeFile = useCallback((id: string) => {
