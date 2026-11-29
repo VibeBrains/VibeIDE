@@ -17,6 +17,7 @@ import { CodespanLocationLink } from '../../../../common/chatThreadServiceTypes.
 import { getRelative, voidOpenFileFn } from '../sidebar-tsx/SidebarChat.js';
 import { presentFencedCodeBlock, presentInlineCodePath } from '../../../../common/inlineCodePathPresentation.js';
 import { chatMarkdownRenderS } from '../vibe-settings-tsx/vibeSettingsRu.js';
+import { classifyChatLink } from '../../../../common/chatLinkRouting.js';
 
 
 export type ChatMessageLocation = {
@@ -501,9 +502,25 @@ const RenderToken = ({ token, inPTag, codeURI, chatMessageLocation, tokenIdx, ..
 			const textDetection = secretDetectionService.detectSecrets(text);
 			text = textDetection.redactedText;
 		}
+		// Клик решает классификатор, а не `window.open`: произвольная схема
+		// (`javascript:`, `data:`) не запускается, файл не отдаётся в окно
+		// браузера. `href` остаётся на месте — «копировать ссылку» работает как раньше.
+		const route = classifyChatLink(href);
+		const onLinkClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
+			event.preventDefault();
+			if (route.kind === 'internal-file') {
+				voidOpenFileFn(route.uri, accessor);
+				return;
+			}
+			if (route.kind === 'external-url') {
+				void window.open(route.uri.toString(), '_blank', 'noopener,noreferrer');
+			}
+			// Текст (относительный путь, неизвестная схема, пустая ссылка) — клик молчит.
+		};
+
 		return (
 			<a
-				onClick={() => { window.open(href); }}
+				onClick={onLinkClick}
 				href={href}
 				{...tooltipProps(t.title ?? undefined)}
 				className='underline cursor-pointer hover:brightness-90 transition-all duration-200 text-vibe-fg-2'
