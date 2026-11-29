@@ -43,7 +43,7 @@ export type MCPServerAction = 'keep' | 'start' | 'restart' | 'off' | 'remove';
  * enforces it, the server process never learns it — editing it must not restart the server.
  * `disabled` decides whether the server runs at all, not how: it reaches the reconciliation as the server's on/off.
  */
-const NOT_PART_OF_LAUNCH: readonly string[] = ['tools', 'disabled'];
+const NOT_PART_OF_LAUNCH: readonly string[] = ['tools', 'disabled', 'toolTimeoutMs', 'toolTimeoutMsByName'];
 
 /**
  * The launch an entry describes, as a comparable string.

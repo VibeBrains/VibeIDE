@@ -25,6 +25,8 @@ export interface JsonObject {
 export interface TextToolCallSchema {
 	readonly type?: string | readonly string[];
 	readonly nullable?: boolean | string;
+	readonly description?: string;
+	readonly required?: string[];
 	readonly properties?: { readonly [key: string]: TextToolCallSchema };
 	readonly items?: TextToolCallSchema;
 	readonly anyOf?: readonly TextToolCallSchema[];

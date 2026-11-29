@@ -56,7 +56,7 @@ import { RawToolCallObj } from '../../../../common/sendLLMMessageTypes.js';
 import { resolveAgentPath } from '../../../../common/agentPathResolution.js';
 import ErrorBoundary from './ErrorBoundary.js';
 import { ToolApprovalTypeSwitch } from '../vibe-settings-tsx/Settings.js';
-import { chatDiffCountLabel, chatFilesWithChangesLabel, chatS, toolApprovalLabel } from '../vibe-settings-tsx/vibeSettingsRu.js';
+import { chatDiffCountLabel, chatFilesWithChangesLabel, chatS, modelDdS, toolApprovalLabel } from '../vibe-settings-tsx/vibeSettingsRu.js';
 
 import { persistentTerminalNameOfId } from '../../../terminalToolService.js';
 import { removeMCPToolNamePrefix } from '../../../../common/mcpServiceTypes.js';
@@ -1509,7 +1509,7 @@ const ChatModelHealthDropdown: React.FC<{ featureName: FeatureName; className: s
 	}, [chatThreadsService]);
 	const sel = settingsState.modelSelectionOfFeature[featureName];
 	const degraded = !!sel && isValidProviderModelSelection(sel) && chatThreadsService.isProviderDegraded(sel.providerName, sel.modelName);
-	const dropdown = <ModelDropdown featureName={featureName} className={degraded ? `${className} ring-1 ring-orange-500/70 !text-orange-400` : className} />;
+	const dropdown = <ModelDropdown featureName={featureName} showWarning={false} className={degraded ? `${className} ring-1 ring-orange-500/70 !text-orange-400` : className} />;
 	return degraded
 		? <span className='inline-flex' {...tooltipProps(chatS.providerDegradedTooltip)}>{dropdown}</span>
 		: dropdown;
@@ -7431,6 +7431,10 @@ export const SidebarChat = () => {
         const leader = chatLeaderOf(chatThreadsState.allThreads[chatThreadsState.currentThreadId], settingsState.modelSelectionOfFeature['Chat']);
         const modelSel = leader.kind === 'model' ? leader.selection : null;
         const modelLabel = modelSel ? `${displayInfoOfProviderName(modelSel.providerName).title}:${modelSel.modelName}` : undefined;
+        const modelIssue = modelSel ? isFeatureNameDisabled('Chat', settingsState) : null;
+        const modelWarning = modelIssue === 'needToEnableModel' ? modelDdS.enableModel
+            : modelIssue === 'addModel' ? modelDdS.addModel
+                : modelIssue ? modelDdS.needProvider : undefined;
         const agentLabel = leader.kind === 'agent' ? leader.agentName : undefined;
         if (!activeFileLabel && !modelLabel && !agentLabel) {return null;}
         return (
@@ -7447,6 +7451,7 @@ export const SidebarChat = () => {
                         <span className='text-vibe-fg-1'>{modelLabel}</span>
                     </span>
                 )}
+                {modelWarning && <WarningBox text={modelWarning} onClick={() => commandService.executeCommand(VIBEIDE_OPEN_SETTINGS_ACTION_ID)} />}
                 {agentLabel && (
                     <span className='inline-flex items-center gap-1 px-2 py-0.5 rounded-xl border border-vibe-border-3 bg-vibe-bg-1 text-vibe-fg-2 text-[11px]'>
                         <span>{chatS.chipAgent}</span>

@@ -11,13 +11,11 @@ import { convertToVscodeLang, detectLanguage } from '../../../../common/helpers/
 import { BlockCodeApplyWrapper } from './ApplyBlockHoverButtons.js';
 import { useAccessor } from '../util/services.js';
 import { URI } from '../../../../../../../base/common/uri.js';
-import { isAbsolute } from '../../../../../../../base/common/path.js';
-import { separateOutFirstLine } from '../../../../common/helpers/util.js';
 import { BlockCode } from '../util/inputs.js';
 import { tooltipProps } from '../util/tooltipProps.js';
 import { CodespanLocationLink } from '../../../../common/chatThreadServiceTypes.js';
 import { getRelative, voidOpenFileFn } from '../sidebar-tsx/SidebarChat.js';
-import { presentInlineCodePath } from '../../../../common/inlineCodePathPresentation.js';
+import { presentFencedCodeBlock, presentInlineCodePath } from '../../../../common/inlineCodePathPresentation.js';
 import { chatMarkdownRenderS } from '../vibe-settings-tsx/vibeSettingsRu.js';
 
 
@@ -31,10 +29,6 @@ type ApplyBoxLocation = ChatMessageLocation & { tokenIdx: string };
 export const getApplyBoxId = ({ threadId, messageIdx, tokenIdx }: ApplyBoxLocation) => {
 	return `${threadId}-${messageIdx}-${tokenIdx}`;
 };
-
-function isValidUri(s: string): boolean {
-	return s.length > 5 && isAbsolute(s) && !s.includes('//') && !s.includes('/*'); // common case that is a false positive is comments like //
-}
 
 // renders contiguous string of latex eg $e^{i\pi}$
 const LatexRender = ({ latex }: { latex: string }) => {
@@ -286,9 +280,9 @@ const RenderToken = ({ token, inPTag, codeURI, chatMessageLocation, tokenIdx, ..
 	}
 
 	if (t.type === 'code') {
-		const [firstLine, remainingContents] = separateOutFirstLine(t.text);
-		const firstLineIsURI = isValidUri(firstLine) && !codeURI;
-		let contents = firstLineIsURI ? (remainingContents?.trimStart() || '') : t.text; // exclude first-line URI from contents
+		const presentation = presentFencedCodeBlock(t.text, !!codeURI);
+		const firstLineIsURI = presentation.filePath !== undefined;
+		let contents = presentation.contents;
 
 		if (!contents) {return null;}
 
@@ -307,7 +301,7 @@ const RenderToken = ({ token, inPTag, codeURI, chatMessageLocation, tokenIdx, ..
 			uri = codeURI;
 		}
 		else if (firstLineIsURI) { // get lang from the uri in the first line of the markdown
-			uri = URI.file(firstLine);
+			uri = URI.file(presentation.filePath!);
 		}
 		else {
 			uri = null;

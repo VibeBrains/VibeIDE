@@ -69,7 +69,8 @@ const includeXMLToolDefinitions = !specialToolFormat
 Формы — 17, в порядке пробы для общего открывающего тега: `minimax-m3`, `dsml` (V3.2, V4, V4.1 и без маркеров), `minimax-m2`, `invoke`, `deepseek-v3`, `hermes`, `qwen-xml` (и Seed-OSS), `glm`, `kimi-k2`, `kimi-k3`, `mistral`, `llama`, `granite`, `harmony`, `gemma`, `json` (весь ответ — JSON вызова), `pythonic` (Llama 4).
 Описание форм — `common/textToolCallFormats.ts`; договор с VibeIDEA — общие векторы `.vibe-defaults/testVectors/textToolCalls.json` (исходы `calls` / `unparsed` / `text`).
 Значения разметок без типа (Qwen XML, GLM, MiniMax, Gemma, DSML без `string`) приводятся по схеме инструмента правилом vLLM `coerce_to_schema_type`.
-Схема та же, что уходит на провод (`toolInputSchema` в `aiSdkAdapter.ts`): все параметры — строки, поэтому `40` в такой разметке остаётся строкой, как и в нативном вызове.
+Схема та же, что уходит на провод (`toolInputSchema` в `aiSdkAdapter.ts`): встроенные инструменты описывают параметры строками, а MCP передаёт исходную JSON Schema сервера с массивами, вложенными объектами, булевыми значениями и `required` без преобразования в строки.
+Общий `TextToolCallSchema` остаётся шире строгого `JSONSchema7` из AI SDK, потому что обслуживает и разбор разметки; приведение к `JSONSchema7` делается один раз на границе `jsonSchema(...)`, без нормализации объекта и без изменения порядка `properties`.
 
 Квирк `toolCallsInText: false` выключает разбор для модели, у которой такая разметка — предмет ответа, а не вызов.
 В XML-режиме разбор не ставится: там текст читает `extractXMLToolsWrapper`.

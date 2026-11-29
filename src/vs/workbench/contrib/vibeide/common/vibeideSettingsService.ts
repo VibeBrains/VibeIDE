@@ -25,6 +25,7 @@ import type { ProviderParamField } from './vibeProviderParams.js';
 import type { BuiltinWireHints } from './builtinWireHints.js';
 import { withBuiltinFileModels, withoutFileModels } from './builtinFileModels.js';
 import { isChatPermissionMode, migratedPermissionMode } from './chatPermissionMode.js';
+import { SUBAGENT_REASONING_EFFORTS, SubagentReasoningEffort } from './subagentReasoning.js';
 import { autoFallbackProviderIds, defaultSettingsOfProvider, FeatureName, isBuiltinProviderId, ProviderId, ProviderName, ModelSelectionOfFeature, SettingsOfProvider, SettingName, providerNames, ModelSelection, modelSelectionsEqual, featureNames, VibeideStatefulModelInfo, GlobalSettings, GlobalSettingName, defaultGlobalSettings, ModelSelectionOptions, OptionsOfModelSelection, ChatMode, OverridesOfModel, defaultOverridesOfModel, MCPUserStateOfName as MCPUserStateOfName, MCPUserState, MinimalismMode } from './vibeideSettingsTypes.js';
 
 
@@ -152,6 +153,8 @@ export type VibeideSettingsState = {
 	 *  Absent key / null = inherit the Chat model. Deliberately NOT part of `FeatureName` — roles are
 	 *  an open set, features a closed union. Consumed by `vibeSubagentRunnerService`. */
 	readonly modelSelectionOfRole?: Readonly<Record<string, ModelSelection | null>>;
+	/** Reasoning effort of a role; absent/null inherits the options of the current Chat model. */
+	readonly reasoningEffortOfRole?: Readonly<Record<string, SubagentReasoningEffort | null>>;
 
 	/** Cumulative token ceiling per role over the budget window (`vibeide.subagent.budgetWindowDays`),
 	 *  keyed by SubagentType. Absent key / null = unlimited. `vibeide.subagent.maxTokens` caps ONE run;
@@ -194,6 +197,7 @@ export interface IVibeideSettingsService {
 	setModelSelectionOfFeature: SetModelSelectionOfFeatureFn;
 	/** VA.2 «модель на роль»: set/replace a role's model; `null` clears the mapping (inherit Chat). */
 	setModelSelectionOfRole(roleType: string, selection: ModelSelection | null): Promise<void>;
+	setReasoningEffortOfRole(roleType: string, effort: SubagentReasoningEffort | null): Promise<void>;
 	setTokenBudgetOfRole(roleType: string, budget: number | null): Promise<void>;
 	setUsdBudgetOfRole(roleType: string, budget: { perRun?: number; perDay?: number } | null): Promise<void>;
 	setOptionsOfModelSelection: SetOptionsOfModelSelection;
@@ -735,6 +739,7 @@ const defaultState = () => {
 		dynamicCustomModels: {},
 		dynamicModelHidden: {},
 		modelSelectionOfRole: {},
+		reasoningEffortOfRole: {},
 		tokenBudgetOfRole: {},
 		usdBudgetOfRole: {},
 	};
@@ -1093,6 +1098,19 @@ export class VoidSettingsService extends Disposable implements IVibeideSettingsS
 			next[roleType] = selection;
 		}
 		const newState: VibeideSettingsState = { ...this.state, modelSelectionOfRole: next };
+		this.state = _validatedModelState(newState);
+		await this._storeState();
+		this._onDidChangeState.fire();
+	};
+
+	setReasoningEffortOfRole = async (roleType: string, effort: SubagentReasoningEffort | null): Promise<void> => {
+		const next: Record<string, SubagentReasoningEffort | null> = { ...(this.state.reasoningEffortOfRole ?? {}) };
+		if (effort === null || !SUBAGENT_REASONING_EFFORTS.includes(effort)) {
+			delete next[roleType];
+		} else {
+			next[roleType] = effort;
+		}
+		const newState: VibeideSettingsState = { ...this.state, reasoningEffortOfRole: next };
 		this.state = _validatedModelState(newState);
 		await this._storeState();
 		this._onDidChangeState.fire();

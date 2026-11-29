@@ -10,6 +10,7 @@ import { BUILT_IN_PRESETS, VIBE_AGENT_ROLE_PRESETS } from '../../../../common/vi
 import { ModelOption } from '../../../../common/vibeideSettingsService.js';
 import { OverridesOfModel } from '../../../../common/vibeideSettingsTypes.js';
 import { deprecationShortLabel, retirementOfModel } from '../../../../common/modelDeprecationText.js';
+import { SUBAGENT_REASONING_EFFORTS, SubagentReasoningEffort } from '../../../../common/subagentReasoning.js';
 
 /** The option's text, with the model's retirement after it: a native select has no room for a marker with a tooltip */
 const roleModelOptionLabel = (option: ModelOption, overridesOfModel: OverridesOfModel): string => {
@@ -76,7 +77,8 @@ export const AgentRoleModels = () => {
 			<div className='text-sm text-vibe-fg-3 mt-1'>
 				Какая модель исполняет каждую роль Vibe Agents. По умолчанию — модель чата. Read-only роли
 				(планировщик, ревьюер, security) выгодно сажать на лёгкую модель: дешевле и быстрее, а
-				писать код им всё равно запрещено. Потолков три: токены за окно, доллары за один прогон
+				писать код им всё равно запрещено. Усилие мышления по умолчанию наследуется от модели чата;
+				его можно переопределить для роли независимо от выбранной модели. Потолков три: токены за окно, доллары за один прогон
 				и доллары за окно (окно по умолчанию сутки, ключ
 				<code>vibeide.subagent.budgetWindowDays</code>); пусто — без ограничения. Потолок
 				за прогон превращается в квоту токенов по цене выбранной модели, поэтому у модели
@@ -90,7 +92,7 @@ export const AgentRoleModels = () => {
 			<div
 				style={{
 					display: 'grid',
-					gridTemplateColumns: 'max-content minmax(0, 1fr) max-content max-content max-content',
+					gridTemplateColumns: 'max-content minmax(0, 1fr) max-content max-content max-content max-content',
 					alignItems: 'center',
 					columnGap: '12px',
 					rowGap: '6px',
@@ -128,6 +130,18 @@ export const AgentRoleModels = () => {
 									<option key={`${o.selection.providerName}:::${o.selection.modelName}`} value={`${o.selection.providerName}:::${o.selection.modelName}`}>
 										{roleModelOptionLabel(o, settingsState.overridesOfModel)}
 									</option>
+								))}
+							</select>
+							<select
+								className='text-xs'
+								style={roleSelectStyle}
+								value={settingsState.reasoningEffortOfRole?.[preset.type] ?? ''}
+								{...tooltipProps('Усилие мышления этой роли. «Как в чате» наследует все настройки мышления текущей модели чата; явный уровень включает мышление для роли.')}
+								onChange={e => void vibeideSettingsService.setReasoningEffortOfRole(preset.type, (e.target.value || null) as SubagentReasoningEffort | null)}
+							>
+								<option value=''>мышление: как в чате</option>
+								{SUBAGENT_REASONING_EFFORTS.map(effort => (
+									<option key={effort} value={effort}>мышление: {effort === 'off' ? 'выключено' : effort}</option>
 								))}
 							</select>
 							<input

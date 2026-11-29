@@ -195,7 +195,7 @@ const MemoizedModelDropdown = ({ featureName, className }: { featureName: Featur
 
 };
 
-export const ModelDropdown = ({ featureName, className }: { featureName: FeatureName; className: string }) => {
+export const ModelDropdown = ({ featureName, className, showWarning = true }: { featureName: FeatureName; className: string; showWarning?: boolean }) => {
 	const settingsState = useSettingsState();
 
 	const accessor = useAccessor();
@@ -220,11 +220,11 @@ export const ModelDropdown = ({ featureName, className }: { featureName: Feature
 			<ErrorBoundary>
 				<MemoizedModelDropdown featureName={featureName} className={className} />
 			</ErrorBoundary>
-			<WarningBox onClick={openSettings} text={
+			{showWarning && <WarningBox onClick={openSettings} text={
 				isDisabled === 'needToEnableModel' ? modelDdS.enableModel
 					: isDisabled === 'addModel' ? modelDdS.addModel
 						: modelDdS.needProvider
-			} />
+			} />}
 		</div>;
 	}
 

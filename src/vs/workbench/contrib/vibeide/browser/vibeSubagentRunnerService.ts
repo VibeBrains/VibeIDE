@@ -14,7 +14,8 @@ import { INotificationService } from '../../../../platform/notification/common/n
 import { ILLMMessageService } from '../common/sendLLMMessageService.js';
 import { RawToolCallObj, LLMChatMessage, LLMTokenUsage } from '../common/sendLLMMessageTypes.js';
 import { vibeLog } from '../common/vibeLog.js';
-import { ModelSelection } from '../common/vibeideSettingsTypes.js';
+import { ModelSelection, ModelSelectionOptions } from '../common/vibeideSettingsTypes.js';
+import { subagentReasoningOptions } from '../common/subagentReasoning.js';
 import { getModelCapabilities } from '../common/modelCapabilities.js';
 import { retiredForAutoPick } from '../common/modelDeprecation.js';
 import { tokenQuotaForUsd } from '../common/agentRoleBudget.js';
@@ -187,6 +188,14 @@ class VibeSubagentRunnerService extends Disposable implements IVibeSubagentRunne
 			}
 		}
 
+		const chatSelection = this._settings.state.modelSelectionOfFeature['Chat'];
+		const chatOptions = chatSelection
+			? this._settings.state.optionsOfModelSelection['Chat'][chatSelection.providerName]?.[chatSelection.modelName]
+			: undefined;
+		const roleReasoningCapabilities = getModelCapabilities(modelSelection.providerName, modelSelection.modelName, overridesOfModel).reasoningCapabilities;
+		const reasoning = subagentReasoningOptions(chatOptions, this._settings.state.reasoningEffortOfRole?.[req.type], roleReasoningCapabilities ? roleReasoningCapabilities.reasoningSlider : undefined);
+		vibeLog.debug('subagent', `Роль ${req.type}: модель ${modelSelection.providerName}/${modelSelection.modelName}, reasoning=${reasoning.options?.reasoningEffort ?? (reasoning.options?.reasoningEnabled === false ? 'off' : 'default')}, источник=${reasoning.source}`);
+
 		const chatMode = chatModeForAllowedTools(req.allowedTools);
 		const deadlineAtMs = req.maxWallClockMs > 0 ? Date.now() + req.maxWallClockMs : 0;
 		// The role's money ceiling for ONE run becomes this run's token quota, now that the model — and
@@ -300,7 +309,7 @@ class VibeSubagentRunnerService extends Disposable implements IVibeSubagentRunne
 			if (turnMessage?.role === 'user' && turnContext !== undefined) {
 				history[turnIdx] = { ...turnMessage, turnContext };
 			}
-			const hop = await this._sendOnce({ req, messages, separateSystemMessage, chatMode, modelSelection, deadlineAtMs: limits.deadlineAtMs, toolSearchLoadedToolNames: loadedToolNamesOfMessages(history) });
+			const hop = await this._sendOnce({ req, messages, separateSystemMessage, chatMode, modelSelection, modelSelectionOptions: reasoning.options, deadlineAtMs: limits.deadlineAtMs, toolSearchLoadedToolNames: loadedToolNamesOfMessages(history) });
 			if (hop.kind === 'error') {
 				// A deadline firing MID-REQUEST aborts the stream and surfaces here as an error. Use the
 				// CURRENT (possibly auto-extended) deadline, not the stale original — otherwise an extended
@@ -554,6 +563,7 @@ class VibeSubagentRunnerService extends Disposable implements IVibeSubagentRunne
 		separateSystemMessage: string | undefined;
 		chatMode: 'agent' | 'gather';
 		modelSelection: ModelSelection;
+		modelSelectionOptions: ModelSelectionOptions | undefined;
 		deadlineAtMs: number;
 		/** Имена, уже загруженные в этом прогоне: промпт их отложил бы, а запрос обязан отложить так же */
 		toolSearchLoadedToolNames: readonly string[];
@@ -576,7 +586,7 @@ class VibeSubagentRunnerService extends Disposable implements IVibeSubagentRunne
 				separateSystemMessage: opts.separateSystemMessage,
 				chatMode: opts.chatMode,
 				modelSelection: opts.modelSelection,
-				modelSelectionOptions: undefined,
+				modelSelectionOptions: opts.modelSelectionOptions,
 				// Без этого промпт роли перечислил бы отложенные инструменты, а запрос прислал бы их схемы
 				toolSearchLoadedToolNames: opts.toolSearchLoadedToolNames,
 				overridesOfModel: this._settings.state.overridesOfModel,

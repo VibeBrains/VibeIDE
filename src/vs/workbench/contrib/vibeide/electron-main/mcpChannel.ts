@@ -15,6 +15,7 @@ import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
 import { raceTimeout } from '../../../../base/common/async.js';
 import { ILifecycleMainService } from '../../../../platform/lifecycle/electron-main/lifecycleMainService.js';
+import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 // MCP SDK client/transport modules are heavy and electron-main start-up sensitive; they are
 // loaded lazily via `await import(...)` inside `_createClientUnsafe`. Type-only positions use
 // inline `import('...')` type expressions so no value import reaches module scope.
@@ -27,6 +28,7 @@ import { McpCacheableMeta, parseCacheableMeta, refreshDelayMs } from '../common/
 import { describeUnansweredInput, parseInputRequired, withInputResponses } from '../common/mcpMultiRoundTrip.js';
 import { describeProtocolMismatch, MAX_INPUT_ROUNDS, McpInputAnswer, McpInputAsk, planInputRequests } from '../common/mcpElicitation.js';
 import { filterToolsWithValidHeaders } from '../common/mcpHeaderAnnotation.js';
+import { MCP_TOOL_TIMEOUT_SEC_SETTING, mcpToolTimeoutMs } from '../common/mcpToolTimeout.js';
 
 /** Сколько ждать человека, прежде чем снять вопрос и отпустить вызов инструмента. */
 const INPUT_REQUEST_TIMEOUT_MS = 5 * 60 * 1000;
@@ -122,6 +124,7 @@ export class MCPChannel extends Disposable implements IServerChannel {
 	constructor(
 		connections: IConnectionHub<string>,
 		lifecycleMainService: ILifecycleMainService,
+		private readonly _configurationService: IConfigurationService,
 	) {
 		super();
 		// A closed window has no more say in what the clients announce or in what runs; a reloaded one says it again in its sync.
@@ -740,7 +743,9 @@ export class MCPChannel extends Disposable implements IServerChannel {
 		// вопрос адресован человеку, и пересказывать его моделью значило бы платить за ход и портить формулировку.
 		// Ответы и состояние повтора — поля запроса рядом с name и arguments, а не аргументы инструмента
 		const request = { name: toolName, arguments: params };
-		let response = await client.callTool(request);
+		const timeout = mcpToolTimeoutMs(server.entry, toolName, this._configurationService.getValue<number>(MCP_TOOL_TIMEOUT_SEC_SETTING));
+		const callTool = (callRequest: typeof request) => client.callTool(callRequest, undefined, timeout === 0 ? undefined : { timeout });
+		let response = await callTool(request);
 		for (let round = 0; round < MAX_INPUT_ROUNDS; round++) {
 			const inputRequired = parseInputRequired(response);
 			if (!inputRequired) { break; }
@@ -749,7 +754,7 @@ export class MCPChannel extends Disposable implements IServerChannel {
 
 			// Без просьб сервер сбрасывает нагрузку: повтор сразу, с одним состоянием, человека не спрашиваем
 			if (inputRequired.inputRequests.length === 0) {
-				response = await client.callTool(withInputResponses(request, {}, inputRequired.requestState) as typeof request);
+				response = await callTool(withInputResponses(request, {}, inputRequired.requestState) as typeof request);
 				continue;
 			}
 			const plan = planInputRequests(inputRequired.inputRequests);
@@ -773,7 +778,7 @@ export class MCPChannel extends Disposable implements IServerChannel {
 				throw new Error(`Инструмент «${toolName}» не выполнен: сервер просил ввод, но ${answer.reason}.`);
 			}
 			// `requestState` уезжает дословно и с ДРУГИМ id запроса — это требование спеки; новый id даёт сам SDK.
-			response = await client.callTool(withInputResponses(request, answer.responses, inputRequired.requestState) as typeof request);
+			response = await callTool(withInputResponses(request, answer.responses, inputRequired.requestState) as typeof request);
 		}
 		// Круги кончились, а сервер всё просит: продолжать значило бы держать человека в бесконечном допросе.
 		const stillAsking = parseInputRequired(response);

@@ -5,6 +5,7 @@
 
 import { isAbsolute } from '../../../../base/common/path.js';
 import { URI } from '../../../../base/common/uri.js';
+import { separateOutFirstLine } from './helpers/util.js';
 
 export interface IInlineCodePathPresentation {
 	/** Exactly what the agent wrote inside the backticks. */
@@ -37,4 +38,19 @@ export function presentInlineCodePath(writtenText: string, resolveTooltip?: (uri
 		: undefined;
 
 	return { displayText: writtenText, tooltip };
+}
+
+/**
+ * A leading absolute path is a file header only when actual code follows it.
+ * A fence containing just a path is content: removing its only line renders an
+ * empty block and loses exactly the text the agent was asked to show.
+ */
+export function presentFencedCodeBlock(text: string, hasExplicitUri: boolean): { contents: string; filePath: string | undefined } {
+	const [firstLine, remainingContents] = separateOutFirstLine(text);
+	const filePath = !hasExplicitUri && isAbsoluteInlineCodePath(firstLine) ? firstLine : undefined;
+	const followingCode = remainingContents?.trimStart() ?? '';
+	return {
+		contents: filePath !== undefined && followingCode.length > 0 ? followingCode : text,
+		filePath,
+	};
 }

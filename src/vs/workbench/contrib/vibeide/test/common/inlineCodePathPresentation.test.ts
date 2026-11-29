@@ -6,7 +6,7 @@
 import assert from 'assert';
 import { isWindows } from '../../../../../base/common/platform.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { presentInlineCodePath } from '../../common/inlineCodePathPresentation.js';
+import { presentFencedCodeBlock, presentInlineCodePath } from '../../common/inlineCodePathPresentation.js';
 
 /**
  * Regression: the chat used to show only the basename of inline-code paths,
@@ -44,5 +44,30 @@ import { presentInlineCodePath } from '../../common/inlineCodePathPresentation.j
 		const { displayText, tooltip } = presentInlineCodePath('~/a/b/file.txt', () => 'should not be used');
 		assert.strictEqual(displayText, '~/a/b/file.txt');
 		assert.strictEqual(tooltip, undefined);
+	});
+
+	for (const path of [
+		'/Users/konstantin/.vibe/AGENTS.md',
+		'/Volumes/ExVint/work/projects/isimplelab/portal-ul-standart-30/.vibe/skills/brigadier/',
+		'/Volumes/ExVint/work/projects/isimplelab/portal-ul-standart-30/.vibe/skills/brigadier/SKILL.md',
+		'/Volumes/ExVint/work/projects/isimplelab/portal-ul-standart-30/skills-lock.json',
+	]) {
+		test(`fenced block containing only a path remains visible: ${path}`, () => {
+			assert.deepStrictEqual(presentFencedCodeBlock(path, false), { contents: path, filePath: path });
+		});
+	}
+
+	test('fenced code still strips a path header when code follows it', () => {
+		assert.deepStrictEqual(presentFencedCodeBlock('/tmp/a.ts\nconst answer = 42;\n', false), {
+			contents: 'const answer = 42;\n',
+			filePath: '/tmp/a.ts',
+		});
+	});
+
+	test('explicit code URI never consumes the first content line', () => {
+		assert.deepStrictEqual(presentFencedCodeBlock('/tmp/a.ts\nconst answer = 42;', true), {
+			contents: '/tmp/a.ts\nconst answer = 42;',
+			filePath: undefined,
+		});
 	});
 });

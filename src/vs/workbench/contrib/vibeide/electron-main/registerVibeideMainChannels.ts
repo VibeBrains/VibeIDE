@@ -113,7 +113,7 @@ export function registerVibeideMainProcessChannels(
 	initModelsDevCatalogRequestService(requestServiceMain);
 
 	// Every window shares these MCP clients: the channel hears windows come and go, and closes the clients with the app.
-	const mcpChannel = disposables.add(new MCPChannel(mainProcessElectronServer, accessor.get(ILifecycleMainService)));
+	const mcpChannel = disposables.add(new MCPChannel(mainProcessElectronServer, accessor.get(ILifecycleMainService), accessor.get(IConfigurationService)));
 	mainProcessElectronServer.registerChannel('vibe-channel-mcp', mcpChannel);
 
 	// Распознавание текста живёт здесь, а не в окне: там `new Worker(<строка>)` запрещён

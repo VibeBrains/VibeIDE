@@ -186,6 +186,11 @@ export interface MCPConfigFileEntryJSON {
 	 */
 	tools?: string[];
 
+	/** Ordinary call deadline for this server; 0 disables it. Does not include waiting for a human's answer. */
+	toolTimeoutMs?: number;
+	/** Per-tool deadlines, stronger than `toolTimeoutMs`; 0 disables the bound for that tool. */
+	toolTimeoutMsByName?: Record<string, number>;
+
 	/**
 	 * The entry stays in the file but the server is not started, in VibeIDE and in VibeIDEA alike.
 	 * It switches the server off for good; the switch in the settings is VibeIDE's own and cannot override it.

@@ -49,6 +49,16 @@ suite('mcpReconcile — сверка запущенных MCP-серверов �
 		);
 	});
 
+	test('правка таймаута вызова не перезапускает сервер', () => {
+		assert.deepStrictEqual(
+			reconcileMCPServers(
+				{ stub: running(stub) },
+				{ stub: on({ ...stub, toolTimeoutMs: 5000, toolTimeoutMsByName: { slow: 30000 } }) },
+			),
+			{ stub: 'keep' },
+		);
+	});
+
 	test('выключенный сервер не запускается и не работает, включённый запускается', () => {
 		assert.deepStrictEqual(
 			reconcileMCPServers(

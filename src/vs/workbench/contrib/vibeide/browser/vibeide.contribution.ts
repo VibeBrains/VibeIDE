@@ -736,6 +736,8 @@ import './vibeProviderProxyService.js';
 import '../common/mcpTokenRotationConfiguration.js';
 // VibeIDE: MCP tool pins — a tool changed after approval is withheld until reviewed (vibeide.mcp.requireToolReapproval)
 import '../common/mcpToolPinsConfiguration.js';
+// VibeIDE: MCP ordinary tool call deadline, with per-server/tool overrides in mcp.json
+import '../common/mcpToolTimeoutConfiguration.js';
 // VibeIDE: ACP Registry — where external agents are imported from (vibeide.acp.registryUrl)
 import '../common/acp/acpRegistryConfiguration.js';
 

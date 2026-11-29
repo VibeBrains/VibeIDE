@@ -113,6 +113,8 @@ export type InternalToolInfo = {
 	params: {
 		[paramName: string]: { description: string };
 	};
+	// MCP only: original JSON Schema, preserved for native and textual tool calls.
+	inputSchema?: Record<string, unknown>;
 	// Only if the tool is from an MCP server
 	mcpServerName?: string;
 	// MCP only: bare tool name as exposed by the MCP server (without the

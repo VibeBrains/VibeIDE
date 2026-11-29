@@ -57,7 +57,7 @@ const QUERY_WORD_SEPARATORS = /[^\p{L}\p{N}]+/u;
  * Меряется тот JSON, что уходит провайдеру: имя, описание и параметры, остальное в схеме постоянно
  */
 export function toolSchemaChars(tool: InternalToolInfo): number {
-	return JSON.stringify({ name: tool.name, description: tool.description, parameters: tool.params }).length;
+	return JSON.stringify({ name: tool.name, description: tool.description, parameters: tool.inputSchema ?? tool.params }).length;
 }
 
 /** Символов на токен — то же деление, что у текста в `approximateTotalTokens` (длина / 4) */
