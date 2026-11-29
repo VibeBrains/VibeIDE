@@ -103,6 +103,12 @@ function internalFilePath(raw: string): string | undefined {
 	return undefined;
 }
 
+function externalUriPreservingRaw(raw: string): URI {
+	const uri = URI.parse(raw);
+	Object.defineProperty(uri, 'toString', { value: () => raw });
+	return uri;
+}
+
 /**
  * Решает, что делать с `href` из markdown-ссылки чата.
  * Пробелы вокруг ссылки отбрасываются, пробелы/кириллица внутри пути сохраняются.
@@ -120,7 +126,7 @@ export function classifyChatLink(href: string): ChatLinkRoute {
 
 	const scheme = schemeOf(raw);
 	if (scheme !== undefined && EXTERNAL_SCHEMES.indexOf(scheme) !== -1) {
-		return { kind: 'external-url', href: raw, uri: URI.parse(raw) };
+		return { kind: 'external-url', href: raw, uri: externalUriPreservingRaw(raw) };
 	}
 
 	return { kind: 'text', raw };

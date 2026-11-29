@@ -513,7 +513,7 @@ const RenderToken = ({ token, inPTag, codeURI, chatMessageLocation, tokenIdx, ..
 				return;
 			}
 			if (route.kind === 'external-url') {
-				void window.open(route.uri.toString(), '_blank', 'noopener,noreferrer');
+				void window.open(route.uri.toString(true), '_blank', 'noopener,noreferrer');
 			}
 			// Текст (относительный путь, неизвестная схема, пустая ссылка) — клик молчит.
 		};
