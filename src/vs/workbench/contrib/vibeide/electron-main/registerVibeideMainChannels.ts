@@ -130,10 +130,11 @@ export function registerVibeideMainProcessChannels(
 	// Архивы читаются здесь: yauzl/tar и системный 7z/7zz живут в Node, окно их не имеет. Содержимое
 	// остаётся в памяти (капы в common/archiveInspector.ts), дерево на диск пользователя не пишется —
 	// временный файл лежит в собственном каталоге os.tmpdir() и удаляется в finally.
+	const logService = accessor.get(ILogService);
 	mainProcessElectronServer.registerChannel(
 		VIBE_ARCHIVE_INSPECTOR_CHANNEL,
 		ProxyChannel.fromService(new ArchiveInspectorMainService({
-			log: message => accessor.get(ILogService).warn(message),
+			log: message => logService.warn(message),
 		}), disposables),
 	);
 

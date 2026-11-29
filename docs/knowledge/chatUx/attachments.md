@@ -110,4 +110,18 @@ Paste файлов, vision-capability gate (двойной), скрытый dead
 - **PromptGuard** — текст файла и текст членов архива недоверенные: проходят `SanitizeFn` (PromptGuard) и получают рамку данных, инъекционные срабатывания видны (`isInjectionWarning`). Ничего из вложений не исполняется и не запускается.
 - **Warnings видны** — нет `7z`, пропущена запись, достигнут кап: строки в манифесте вложения, а не тишина.
 
-**Проверки.** Юнит-гейты на маршрутизацию — `test/browser/attachmentFileRouting.test.ts` (drop/скрепка/paste в один seam, текст без расширения, `.md` с MZ → `binaries`, неподдержанное → `unsupported`), плюс тесты разбора и капов рядом с `common/chatFileAttachments.ts` / `common/archiveInspector.ts`; прогон — штатным юнит-раннером репозитория (`./scripts/test.sh --grep attachment`, он же гоняет browser-тесты). **Живой UI не проверялся:** реальный drag из Finder и вид вложений в отправленном сообщении остаются за человеком (ATTACHMENTS-1026 / ATTACHMENTS-1025).
+**Проверки.** Юнит-гейты на маршрутизацию — `test/browser/attachmentFileRouting.test.ts` (drop/скрепка/paste в один seam, текст без расширения, `.md` с MZ → `binaries`, неподдержанное → `unsupported`), плюс тесты разбора и капов рядом с `common/chatFileAttachments.ts` / `common/archiveInspector.ts`; прогон — штатным юнит-раннером репозитория (`./scripts/test.sh --grep attachment`, он же гоняет browser-тесты). **Живьём 29.11:** через скрепку `README.md` получил чип `138 B · md`, `archive.7z` — `204 B · 7z`, без тоста «неподдерживаемый тип» или «архив пуст». Реальный drag из Finder и вид вложений в отправленном сообщении остаются за человеком (ATTACHMENTS-1026 / ATTACHMENTS-1025).
+
+---
+
+## [грабли] Archive IPC: registration, `apply` и жизненный цикл акцессора
+
+**Контекст:** первый живой запуск архива показал три скрытых дефекта, которых unit-контракт не ловит: `unknown service`, `Illegal state: service accessor is only valid during the invocation of its target method`, `archive empty`.
+
+**Суть:**
+- `electron-browser/archiveInspectorService.ts` обязан быть импортирован в `workbench.desktop.main.ts`: `registerSingleton` без entrypoint не выполняется, и весь React чат падает с `unknown service 'vibeArchiveInspectorService'`.
+- `ILogService` захватывается при регистрации канала. `accessor.get(ILogService)` внутри IPC-обработчика уже поздно: accessor действителен только при вызове target method.
+- Прямой `_channel.call('inspect', request)` теряет аргумент: `ProxyChannel.fromService` делает `target.apply(handler, args)`, поэтому вторым параметром нужен массив `[request]`. Иначе `inspect` получает `undefined`, а `bytesBase64.length` в main равен нулю.
+- `await onFilesDrop(...)` обязан закончиться до `input.value = ''`: иначе очистка input обгоняет `File.arrayBuffer()`.
+
+**Применение:** сервис IPC проверять живым сценарием, а не только `inspectArchive` напрямую: в main должен быть виден непустой `bytesBase64`, а не только `input=204` в browser. Диагностические логи `[DEBUG-archive]` после проверки удалены.

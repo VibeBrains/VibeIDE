@@ -42,7 +42,7 @@ export class VibeArchiveInspectorService implements IVibeArchiveInspectorService
 	async inspectArchive(filename: string, bytes: Uint8Array): Promise<ArchiveInspection> {
 		const request: ArchiveInspectWireRequest = { filename, bytesBase64: encodeBase64(VSBuffer.wrap(bytes)) };
 		try {
-			return await this._channel.call<ArchiveInspection>('inspect', request);
+			return await this._channel.call<ArchiveInspection>('inspect', [request]);
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			vibeLog.warn('archive', `канал осмотра архива не ответил: ${message}`);

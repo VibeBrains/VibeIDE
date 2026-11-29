@@ -1182,7 +1182,7 @@ interface VibeideChatAreaProps {
 	 * `createChatFileAttachments`, а не готовые вложения: читает файл и применяет капы тот, кто
 	 * владеет состоянием, — композер не хранит attachment'ы и не дублирует капы.
 	 */
-	onFilesDrop?: (files: readonly ChatFileAttachmentInput[]) => void;
+	onFilesDrop?: (files: readonly ChatFileAttachmentInput[]) => void | Promise<void>;
 
 	featureName: FeatureName;
 
@@ -1660,7 +1660,7 @@ export const VibeChatArea: React.FC<VibeideChatAreaProps> = ({
 
 	// Один разбор на все входы: await обязателен — routeAttachmentFiles читает первые 8 KiB файла,
 	// без await у промиса нет ни images, ни pdfs, и drop/скрепка падали на первом же файле.
-	const dispatchRouted = (routed: Awaited<ReturnType<typeof routeAttachmentFiles>>) => {
+	const dispatchRouted = async (routed: Awaited<ReturnType<typeof routeAttachmentFiles>>) => {
 		if (routed.images.length > 0 && onImageDrop) {
 			onImageDrop(routed.images);
 		}
@@ -1676,7 +1676,7 @@ export const VibeChatArea: React.FC<VibeideChatAreaProps> = ({
 			...routed.binaries.map(file => ({ file, kind: 'binary' as const })),
 		];
 		if (generic.length > 0 && onFilesDrop) {
-			onFilesDrop(generic);
+			await onFilesDrop(generic);
 		}
 		// Тост — только про файлы, о которых нечего сказать: текст, архив и бинарник теперь поддержаны
 		if (routed.unsupported.length > 0) {
@@ -1686,7 +1686,7 @@ export const VibeChatArea: React.FC<VibeideChatAreaProps> = ({
 
 	/** Один и тот же маршрут для drop, скрепки и paste: разбор всегда дожидаются, не «на месте» */
 	const routeAndDispatch = async (files: File[]) => {
-		dispatchRouted(await routeAttachmentFiles(files));
+		await dispatchRouted(await routeAttachmentFiles(files));
 	};
 
 	const handleDrop = async (e: React.DragEvent) => {
