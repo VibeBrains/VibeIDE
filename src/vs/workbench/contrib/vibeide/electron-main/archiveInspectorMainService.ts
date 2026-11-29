@@ -27,7 +27,7 @@ import { constants as fsConstants, promises as fs } from 'fs';
 import { tmpdir } from 'os';
 import * as tar from 'tar';
 import type { Entry, ZipFile } from 'yauzl';
-import { join } from '../../../../base/common/path.js';
+import { dirname, join } from '../../../../base/common/path.js';
 import { isWindows } from '../../../../base/common/platform.js';
 import {
 	ArchiveBudget,
@@ -38,6 +38,7 @@ import {
 	ArchiveInspection,
 	ArchiveLimits,
 	ArchiveTextBlock,
+	ZipExcludedEntry,
 	DEFAULT_ARCHIVE_LIMITS,
 	MAX_SEVEN_ZIP_TEXT_READS,
 	decodeArchiveText,
@@ -48,6 +49,7 @@ import {
 	limitInspectionEntries,
 	needsSevenZip,
 	parseSevenZipListing,
+	prepareZipForYauzl,
 	tempFileExtensionFor,
 } from '../common/archiveInspector.js';
 
@@ -195,7 +197,7 @@ export async function inspectArchive(request: ArchiveInspectRequest, deps: Archi
 		const file = join(dir, `content${tempFileExtensionFor(request.filename)}`);
 		try {
 			await fs.writeFile(file, bytes);
-			await readArchive(file, state, budget, controller.signal, runner);
+			await readArchive(file, bytes, state, budget, controller.signal, runner);
 		} finally {
 			await fs.rm(dir, { recursive: true, force: true });
 		}
@@ -227,6 +229,7 @@ export async function inspectArchive(request: ArchiveInspectRequest, deps: Archi
 
 async function readArchive(
 	file: string,
+	bytes: Uint8Array,
 	state: InspectionState,
 	budget: ArchiveBudget,
 	signal: AbortSignal,
@@ -235,7 +238,7 @@ async function readArchive(
 	if (isSelfReadableArchive(state.format)) {
 		try {
 			if (state.format === 'zip') {
-				await readZip(file, state, budget, signal);
+				await readZip(file, bytes, state, budget, signal);
 			} else {
 				await readTar(file, state, budget, signal);
 			}
@@ -256,10 +259,14 @@ async function readArchive(
 
 // --- zip -------------------------------------------------------------------
 
-async function readZip(file: string, state: InspectionState, budget: ArchiveBudget, signal: AbortSignal): Promise<void> {
+/**
+ * Открытие zip. `validateEntrySizes: false` — чтобы завышенный размер в заголовке (бомба) не рвал
+ * поток: размер всё равно проверяет бюджет, а несоответствие не должно обнулять весь архив.
+ */
+async function openZip(file: string): Promise<ZipFile> {
 	const { open } = await import('yauzl');
-	const zipfile = await new Promise<ZipFile>((resolve, reject) => {
-		open(file, { lazyEntries: true, autoClose: true, decodeStrings: true }, (error: Error | null | undefined, opened: ZipFile | undefined) => {
+	return new Promise<ZipFile>((resolve, reject) => {
+		open(file, { lazyEntries: true, autoClose: true, decodeStrings: true, validateEntrySizes: false }, (error: Error | null | undefined, opened: ZipFile | undefined) => {
 			if (error ?? !opened) {
 				reject(error ?? new Error('zip не открылся'));
 				return;
@@ -267,6 +274,25 @@ async function readZip(file: string, state: InspectionState, budget: ArchiveBudg
 			resolve(opened);
 		});
 	});
+}
+
+/**
+ * Чтение zip. Опасные записи (`..`, абсолютный путь, подмена имени в локальном заголовке)
+ * вырезаются из центрального каталога заранее: `yauzl` падает на них сам, до нашего `classify`,
+ * и унёс бы с собой все остальные записи. Исключённые записи попадают в список как `skipped` с
+ * причиной, безопасные читаются из копии как обычно.
+ */
+async function readZip(file: string, bytes: Uint8Array, state: InspectionState, budget: ArchiveBudget, signal: AbortSignal): Promise<void> {
+	let path = file;
+	const prepared = prepareZipForYauzl(bytes);
+	if (prepared !== undefined && prepared.excluded.length > 0) {
+		for (const excluded of prepared.excluded) {
+			reportExcludedZipEntry(state, excluded);
+		}
+		path = join(dirname(file), 'safe.zip');
+		await fs.writeFile(path, prepared.bytes);
+	}
+	const zipfile = await openZip(path);
 	state.tool = 'zip';
 
 	await new Promise<void>((resolve, reject) => {
@@ -297,11 +323,24 @@ async function readZip(file: string, state: InspectionState, budget: ArchiveBudg
 						zipfile.readEntry();
 					}
 				},
-				(error: unknown) => done(error),
+				(error: unknown) => {
+					// Одна запись не должна обнулять архив: битый поток или бомба — это `skipped`
+					state.entries.push({ name: entry.fileName, size: entry.uncompressedSize, skipped: `запись не прочитана: ${reasonOf(error)}` });
+					addWarning(state, `${entry.fileName}: запись не прочитана: ${reasonOf(error)}`);
+					if (!settled) {
+						zipfile.readEntry();
+					}
+				},
 			);
 		});
 		zipfile.readEntry();
 	});
+}
+
+/** Исключённая из копии запись: причина уже сформулирована классификатором имён */
+function reportExcludedZipEntry(state: InspectionState, excluded: ZipExcludedEntry): void {
+	state.entries.push({ name: excluded.name, size: excluded.size, skipped: excluded.reason });
+	addWarning(state, `${excluded.name}: ${excluded.reason}`);
 }
 
 /** POSIX-режим из внешних атрибутов zip: 0xA000 — символическая ссылка */

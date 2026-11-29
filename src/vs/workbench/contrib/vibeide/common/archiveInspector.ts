@@ -467,3 +467,268 @@ export const MAX_SEVEN_ZIP_TEXT_READS = 20;
 export function limitInspectionEntries(entries: readonly ArchiveEntry[], limits: ArchiveLimits = DEFAULT_ARCHIVE_LIMITS): ArchiveEntry[] {
 	return entries.length <= limits.maxEntries ? [...entries] : entries.slice(0, limits.maxEntries);
 }
+
+// --- центральный каталог zip ------------------------------------------------
+
+/**
+ * Разбор центрального каталога zip до `yauzl`.
+ *
+ * WHY: `yauzl` с `lazyEntries` падает целиком на первой же записи с именем вида `../evil.txt`
+ * (`invalid relative path` — проверка живёт внутри библиотеки, до нашего `classify`), и вместе с
+ * опасной записью теряются все безопасные: `ok.txt` просто не доезжает до списка. Поэтому
+ * каталог читается заранее: опасные записи уходят в `skipped` с причиной, а библиотеке достаётся
+ * копия без них.
+ *
+ * Разбор намеренно узкий: zip64 и всё нестандартное не переписывается — тогда `yauzl` получает
+ * исходные байты, и поведение остаётся прежним, а не превращается в «архив не открылся».
+ */
+
+const ZIP_LOCAL_HEADER_SIGNATURE = 0x04034B50;
+const ZIP_CENTRAL_HEADER_SIGNATURE = 0x02014B50;
+const ZIP_EOCD_SIGNATURE = 0x06054B50;
+const ZIP_EOCD_BYTES = 22;
+const ZIP_LOCAL_HEADER_BYTES = 30;
+const ZIP_CENTRAL_HEADER_BYTES = 46;
+const ZIP_MAX_COMMENT_BYTES = 0xFFFF;
+/** Флаг «имя в UTF-8» в general purpose bit flag */
+const ZIP_NAME_UTF8_FLAG = 0x0800;
+/** Заглушка zip64 в 32-битных полях: такие записи сами не переписываем */
+const ZIP_WIDE_SENTINEL = 0xFFFFFFFF;
+
+/** Запись, исключённая из копии: в отчёте она получает причину пропуска */
+export interface ZipExcludedEntry {
+	readonly name: string;
+	readonly size: number;
+	readonly reason: string;
+}
+
+export interface PreparedZip {
+	/** Байты для `yauzl`: исходные, если исключать нечего, иначе копия без опасных записей */
+	readonly bytes: Uint8Array;
+	/** Записи, которых в копии нет; их судьбу решает вызывающий */
+	readonly excluded: readonly ZipExcludedEntry[];
+}
+
+interface ZipCentralRecord {
+	readonly name: string;
+	readonly size: number;
+	/** Смещение заголовка этой записи в центральном каталоге */
+	readonly centralOffset: number;
+	/** Полная длина записи каталога вместе с именем, extra и комментарием */
+	readonly centralLength: number;
+	readonly nameLength: number;
+	readonly localOffset: number;
+	readonly compressedSize: number;
+	/** Причина, по которой имя записи нельзя отдавать библиотеке */
+	readonly unsafeReason?: string;
+}
+
+function readZipUint16(bytes: Uint8Array, offset: number): number {
+	return bytes[offset] | (bytes[offset + 1] << 8);
+}
+
+function readZipUint32(bytes: Uint8Array, offset: number): number {
+	return (bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16) | (bytes[offset + 3] << 24)) >>> 0;
+}
+
+function writeZipUint16(bytes: Uint8Array, offset: number, value: number): void {
+	bytes[offset] = value & 0xFF;
+	bytes[offset + 1] = (value >>> 8) & 0xFF;
+}
+
+function writeZipUint32(bytes: Uint8Array, offset: number, value: number): void {
+	bytes[offset] = value & 0xFF;
+	bytes[offset + 1] = (value >>> 8) & 0xFF;
+	bytes[offset + 2] = (value >>> 16) & 0xFF;
+	bytes[offset + 3] = (value >>> 24) & 0xFF;
+}
+
+function asciiOfBytes(bytes: Uint8Array): string {
+	let text = '';
+	for (const byte of bytes) {
+		text += String.fromCharCode(byte);
+	}
+	return text;
+}
+
+/**
+ * Имя записи в том виде, в каком его увидит `yauzl`: при флаге 0x800 — UTF-8, иначе байты
+ * один-к-одному. Для поиска `..`, `\` и `/` байтовое чтение точнее любой таблицы CP437.
+ */
+function zipNameOfBytes(bytes: Uint8Array, flags: number): string {
+	if ((flags & ZIP_NAME_UTF8_FLAG) === 0) {
+		return asciiOfBytes(bytes);
+	}
+	try {
+		return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+	} catch {
+		return new TextDecoder('utf-8').decode(bytes);
+	}
+}
+
+/** EOCD ищется с конца: комментарий архива бывает любой длины, до 64 KiB */
+function findZipEndOfCentralDirectory(bytes: Uint8Array): number | undefined {
+	if (bytes.length < ZIP_EOCD_BYTES) {
+		return undefined;
+	}
+	const last = bytes.length - ZIP_EOCD_BYTES;
+	const first = Math.max(0, last - ZIP_MAX_COMMENT_BYTES);
+	for (let offset = last; offset >= first; offset--) {
+		if (readZipUint32(bytes, offset) !== ZIP_EOCD_SIGNATURE) {
+			continue;
+		}
+		const commentLength = readZipUint16(bytes, offset + 20);
+		if (offset + ZIP_EOCD_BYTES + commentLength <= bytes.length) {
+			return offset;
+		}
+	}
+	return undefined;
+}
+
+/**
+ * Записи центрального каталога с вердиктом по имени. `undefined` — каталог не разобрался
+ * (zip64, битый контейнер): тогда решает `yauzl`, как раньше.
+ */
+function scanZipCentralDirectory(bytes: Uint8Array): ZipCentralRecord[] | undefined {
+	const eocd = findZipEndOfCentralDirectory(bytes);
+	if (eocd === undefined) {
+		return undefined;
+	}
+	const total = readZipUint16(bytes, eocd + 10);
+	const size = readZipUint32(bytes, eocd + 12);
+	const start = readZipUint32(bytes, eocd + 16);
+	if (total === 0xFFFF || size === ZIP_WIDE_SENTINEL || start === ZIP_WIDE_SENTINEL || start + size > bytes.length) {
+		return undefined;
+	}
+
+	const records: ZipCentralRecord[] = [];
+	let cursor = start;
+	for (let index = 0; index < total; index++) {
+		if (cursor + ZIP_CENTRAL_HEADER_BYTES > bytes.length || readZipUint32(bytes, cursor) !== ZIP_CENTRAL_HEADER_SIGNATURE) {
+			return undefined;
+		}
+		const flags = readZipUint16(bytes, cursor + 8);
+		const compressedSize = readZipUint32(bytes, cursor + 20);
+		const uncompressedSize = readZipUint32(bytes, cursor + 24);
+		const nameLength = readZipUint16(bytes, cursor + 28);
+		const extraLength = readZipUint16(bytes, cursor + 30);
+		const commentLength = readZipUint16(bytes, cursor + 32);
+		const localOffset = readZipUint32(bytes, cursor + 42);
+		const centralLength = ZIP_CENTRAL_HEADER_BYTES + nameLength + extraLength + commentLength;
+		if (cursor + centralLength > bytes.length) {
+			return undefined;
+		}
+		if (compressedSize === ZIP_WIDE_SENTINEL || uncompressedSize === ZIP_WIDE_SENTINEL || localOffset === ZIP_WIDE_SENTINEL) {
+			return undefined;
+		}
+		const nameStart = cursor + ZIP_CENTRAL_HEADER_BYTES;
+		const name = zipNameOfBytes(bytes.subarray(nameStart, nameStart + nameLength), flags);
+		const verdict = classifyArchiveEntryName(name);
+		records.push({
+			name,
+			size: uncompressedSize,
+			centralOffset: cursor,
+			centralLength,
+			nameLength,
+			localOffset,
+			compressedSize,
+			unsafeReason: verdict.safe ? undefined : (verdict.reason ?? 'недопустимое имя записи'),
+		});
+		cursor += centralLength;
+	}
+	return records;
+}
+
+/**
+ * Локальный заголовок должен сходиться с каталогом: имя в нём — то, что читает распаковщик, и
+ * расхождение («в каталоге `ok.txt`, в заголовке `../../.bashrc`») это подмена, а не мелочь.
+ */
+function localHeaderProblem(bytes: Uint8Array, record: ZipCentralRecord): string | undefined {
+	if (record.localOffset + ZIP_LOCAL_HEADER_BYTES > bytes.length) {
+		return 'локальный заголовок записи выходит за пределы архива';
+	}
+	if (readZipUint32(bytes, record.localOffset) !== ZIP_LOCAL_HEADER_SIGNATURE) {
+		return 'локальный заголовок записи не найден';
+	}
+	const nameLength = readZipUint16(bytes, record.localOffset + 26);
+	const localNameStart = record.localOffset + ZIP_LOCAL_HEADER_BYTES;
+	const localNameEnd = localNameStart + nameLength;
+	if (localNameEnd > bytes.length) {
+		return 'имя в локальном заголовке выходит за пределы архива';
+	}
+	const centralNameStart = record.centralOffset + ZIP_CENTRAL_HEADER_BYTES;
+	if (nameLength !== record.nameLength) {
+		return 'имя в локальном заголовке не совпадает с центральным каталогом';
+	}
+	for (let index = 0; index < nameLength; index++) {
+		if (bytes[localNameStart + index] !== bytes[centralNameStart + index]) {
+			return 'имя в локальном заголовке не совпадает с центральным каталогом';
+		}
+	}
+	return undefined;
+}
+
+function concatZipBytes(parts: readonly Uint8Array[]): Uint8Array {
+	let total = 0;
+	for (const part of parts) {
+		total += part.length;
+	}
+	const result = new Uint8Array(total);
+	let offset = 0;
+	for (const part of parts) {
+		result.set(part, offset);
+		offset += part.length;
+	}
+	return result;
+}
+
+/**
+ * Подготовка zip для `yauzl`: если опасные имена есть, собирается копия без них (локальные
+ * заголовки и данные безопасных записей переносятся байт в байт, центральный каталог
+ * пересобирается со сдвинутыми смещениями). Если исключать нечего, возвращаются исходные байты —
+ * лишняя копия на каждый обычный архив не нужна.
+ */
+export function prepareZipForYauzl(bytes: Uint8Array): PreparedZip | undefined {
+	const records = scanZipCentralDirectory(bytes);
+	if (records === undefined) {
+		return undefined;
+	}
+	const screened = records.map(record => ({ record, problem: record.unsafeReason ?? localHeaderProblem(bytes, record) }));
+	if (screened.every(item => item.problem === undefined)) {
+		return { bytes, excluded: [] };
+	}
+
+	const excluded: ZipExcludedEntry[] = [];
+	const parts: Uint8Array[] = [];
+	const centralParts: Uint8Array[] = [];
+	let offset = 0;
+
+	for (const item of screened) {
+		if (item.problem !== undefined) {
+			excluded.push({ name: item.record.name, size: item.record.size, reason: item.problem });
+			continue;
+		}
+		const localLength = ZIP_LOCAL_HEADER_BYTES + readZipUint16(bytes, item.record.localOffset + 26) + readZipUint16(bytes, item.record.localOffset + 28);
+		const dataEnd = item.record.localOffset + localLength + item.record.compressedSize;
+		if (dataEnd > bytes.length || offset + localLength + item.record.compressedSize > ZIP_WIDE_SENTINEL) {
+			// Структура не сходится — копию не делаем, пусть архив читается как раньше
+			return undefined;
+		}
+		parts.push(bytes.subarray(item.record.localOffset, item.record.localOffset + localLength));
+		parts.push(bytes.subarray(item.record.localOffset + localLength, dataEnd));
+		const central = new Uint8Array(item.record.centralLength);
+		central.set(bytes.subarray(item.record.centralOffset, item.record.centralOffset + item.record.centralLength));
+		writeZipUint32(central, 42, offset);
+		centralParts.push(central);
+		offset += localLength + item.record.compressedSize;
+	}
+
+	const centralBytes = concatZipBytes(centralParts);
+	const end = new Uint8Array(ZIP_EOCD_BYTES);
+	writeZipUint32(end, 0, ZIP_EOCD_SIGNATURE);
+	writeZipUint16(end, 8, centralParts.length);
+	writeZipUint16(end, 10, centralParts.length);
+	writeZipUint32(end, 12, centralBytes.length);
+	writeZipUint32(end, 16, offset);
+	return { bytes: concatZipBytes([...parts, centralBytes, end]), excluded };
+}
