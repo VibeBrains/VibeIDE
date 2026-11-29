@@ -377,7 +377,7 @@ suite('AcpChatRunner — ход основного чата, который ве
 			prompted.includes('name="notes.log"'),
 			prompted.includes('[<attachment:notes.log>] привет'),
 			prompted.includes('format: zip'),
-			prompted.includes('archive extraction is not supported yet'),
+			prompted.includes('the entries inside the archive were not read into this prompt'),
 			user.role === 'user' ? user.files?.map(file => file.filename) : undefined,
 			user.role === 'user' ? user.content.includes('<attached_files>') : false,
 		], [
