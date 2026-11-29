@@ -1588,13 +1588,9 @@ export const VibeChatArea: React.FC<VibeideChatAreaProps> = ({
 		setIsDragOver(false);
 	};
 
-	const handleDrop = (e: React.DragEvent) => {
-		e.preventDefault();
-		e.stopPropagation();
-		setIsDragOver(false);
-
-		// Общий seam со скрепкой: роутинг по типу, fallback по расширению, ошибка вместо молчания
-		const routed = routeAttachmentFiles(Array.from(e.dataTransfer.files));
+	// Один разбор на оба входа: await обязателен — routeAttachmentFiles читает первые 8 KiB файла,
+	// без await у промиса нет ни images, ни pdfs, и drop/скрепка падали на первом же файле.
+	const dispatchRouted = (routed: Awaited<ReturnType<typeof routeAttachmentFiles>>) => {
 		if (routed.images.length > 0 && onImageDrop) {
 			onImageDrop(routed.images);
 		}
@@ -1606,15 +1602,21 @@ export const VibeChatArea: React.FC<VibeideChatAreaProps> = ({
 		}
 	};
 
+	const handleDrop = async (e: React.DragEvent) => {
+		e.preventDefault();
+		e.stopPropagation();
+		setIsDragOver(false);
+
+		// Общий seam со скрепкой: роутинг по типу, fallback по расширению, ошибка вместо молчания
+		dispatchRouted(await routeAttachmentFiles(Array.from(e.dataTransfer.files)));
+	};
+
 	// Unified «скрепка»: one picker for both images and PDFs — routed to the right handler by type.
 	// There's no meaningful difference to the user between «attach image» and «attach PDF».
 	const handleAttachUploadClick = () => { attachInputRef.current?.click(); };
-	const handleAttachInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+	const handleAttachInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
 		// Тот же routeAttachmentFiles, что и в drop — поведение обоих входов не расходится
-		const routed = routeAttachmentFiles(Array.from(e.target.files || []));
-		if (routed.images.length > 0 && onImageDrop) { onImageDrop(routed.images); }
-		if (routed.pdfs.length > 0 && onPDFDrop) { onPDFDrop(routed.pdfs); }
-		if (routed.unsupported.length > 0) { notifyUnsupportedFiles(routed.unsupported); }
+		dispatchRouted(await routeAttachmentFiles(Array.from(e.target.files || [])));
 		e.target.value = '';
 	};
 
