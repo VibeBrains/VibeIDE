@@ -26,6 +26,8 @@ import type { ThreadStreamState, ThreadType } from '../chatThreadService.js';
 import { IChatJournalService } from '../chatJournalService.js';
 import { IVibeIgnoreService } from '../vibeIgnoreService.js';
 import { ChatImageAttachment, ChatMessage, ChatPDFAttachment, StagingSelectionItem } from '../../common/chatThreadServiceTypes.js';
+import { buildAttachmentPromptBlocks, ChatFileAttachment } from '../../common/chatFileAttachments.js';
+import { SanitizeFn } from '../../common/retrievedContextGuard.js';
 import { AcpStopReason, isCompactionSettled, isToolOpen } from '../../common/acp/acpProtocol.js';
 import { formatAcpCost } from '../../common/acp/acpCost.js';
 import { DEFAULT_ACP_PERMISSION_MODE } from '../../common/acp/acpPermissionPolicy.js';
@@ -55,6 +57,7 @@ export interface IAcpThreadPort {
 		readonly selections: StagingSelectionItem[];
 		readonly images?: ChatImageAttachment[];
 		readonly pdfs?: ChatPDFAttachment[];
+		readonly files?: ChatFileAttachment[];
 	}): void;
 	addMessage(threadId: string, message: ChatMessage): void;
 	editMessage(threadId: string, messageIdx: number, message: ChatMessage): void;
@@ -69,6 +72,10 @@ export interface IAcpChatRequest {
 	readonly selections: readonly StagingSelectionItem[];
 	readonly images?: readonly ChatImageAttachment[];
 	readonly pdfs?: readonly ChatPDFAttachment[];
+	/** Текст, архивы и бинарники: в промпт идут блоком в рамке данных, в тред — как вложения */
+	readonly files?: readonly ChatFileAttachment[];
+	/** Sanitize текста вложений (PromptGuard): раннер сервисов не знает, охранник приходит снаружи */
+	readonly sanitizeFileContent?: SanitizeFn;
 }
 
 /** A message already written to the thread for a block of the log */
@@ -150,13 +157,15 @@ export class AcpChatRunner extends Disposable {
 		await this.stop(threadId);
 		this._syncThread(threadId);
 		this._settleLeftovers(threadId);
-		const content = withPdfText(request.text, request.pdfs);
+		const files = request.files && request.files.length > 0 ? [...request.files] : undefined;
+		const content = withAttachmentBlocks(withPdfText(request.text, request.pdfs), files, request.sanitizeFileContent);
 		this._port.addUserMessage(threadId, {
 			content,
 			displayContent: request.displayContent,
 			selections: [...request.selections],
 			images: request.images ? [...request.images] : undefined,
 			pdfs: request.pdfs ? [...request.pdfs] : undefined,
+			files,
 		});
 		const turn = this._runTurn(request, content);
 		this._turns.set(threadId, turn);
@@ -397,6 +406,12 @@ function withPdfText(text: string, pdfs: readonly ChatPDFAttachment[] | undefine
 		.filter(pdf => pdf.extractedText && pdf.extractedText.trim().length > 0)
 		.map(pdf => `[PDF: ${pdf.filename}]\n${pdf.extractedText}`);
 	return parts.length > 0 ? `${text}\n\n${parts.join('\n\n')}` : text;
+}
+
+/** Attached text files and the manifests of archives and binaries go after the message, never as raw bytes */
+function withAttachmentBlocks(text: string, files: readonly ChatFileAttachment[] | undefined, sanitize: SanitizeFn | undefined): string {
+	const blocks = buildAttachmentPromptBlocks(files, sanitize);
+	return blocks ? `${text}\n\n${blocks}` : text;
 }
 
 /** Why a turn ended, when the person should be told; an ordinary end and a stop they asked for need no line */

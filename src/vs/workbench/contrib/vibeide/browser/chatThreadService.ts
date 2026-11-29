@@ -882,9 +882,9 @@ export interface IChatThreadService {
 	editUserMessageAndStreamResponse({ userMessage, messageIdx, threadId }: { userMessage: string; messageIdx: number; threadId: string }): Promise<void>;
 
 	// call to add a message
-	addUserMessageAndStreamResponse({ userMessage, _chatSelections, threadId, images, pdfs, noPlan, displayContent, forceScout }: { userMessage: string; _chatSelections?: StagingSelectionItem[]; threadId: string; images?: ChatImageAttachment[]; pdfs?: ChatPDFAttachment[]; noPlan?: boolean; displayContent?: string; forceScout?: boolean }): Promise<void>;
+	addUserMessageAndStreamResponse({ userMessage, _chatSelections, threadId, images, pdfs, files, noPlan, displayContent, forceScout }: { userMessage: string; _chatSelections?: StagingSelectionItem[]; threadId: string; images?: ChatImageAttachment[]; pdfs?: ChatPDFAttachment[]; files?: ChatFileAttachment[]; noPlan?: boolean; displayContent?: string; forceScout?: boolean }): Promise<void>;
 	/** Queue context to be merged into the NEXT agent hop without aborting the running turn. */
-	addPendingInjection(threadId: string, text: string, images?: ChatImageAttachment[], pdfs?: ChatPDFAttachment[]): void;
+	addPendingInjection(threadId: string, text: string, images?: ChatImageAttachment[], pdfs?: ChatPDFAttachment[], files?: ChatFileAttachment[]): void;
 
 	/** Включает/выключает сбор правок кликами по превью. */
 	setEditBatchCollecting(threadId: string, collecting: boolean): void;
@@ -1362,7 +1362,7 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 	private _acpPort() {
 		return {
 			getThread: (threadId: string) => this.state.allThreads[threadId],
-			addUserMessage: (threadId: string, message: { content: string; displayContent: string; selections: StagingSelectionItem[]; images?: ChatImageAttachment[]; pdfs?: ChatPDFAttachment[] }) =>
+			addUserMessage: (threadId: string, message: { content: string; displayContent: string; selections: StagingSelectionItem[]; images?: ChatImageAttachment[]; pdfs?: ChatPDFAttachment[]; files?: ChatFileAttachment[] }) =>
 				this._addMessageToThread(threadId, { role: 'user', ...message, state: defaultMessageState }),
 			addMessage: (threadId: string, message: ChatMessage) => this._addMessageToThread(threadId, message),
 			editMessage: (threadId: string, messageIdx: number, message: ChatMessage) => this._editMessageInThread(threadId, messageIdx, message),
@@ -9508,16 +9508,17 @@ We only need to do it for files that were edited since `from`, ie files between 
 			if (thread.messages[thread.messages.length - 1]?.role !== 'checkpoint') {
 				await this._addUserCheckpoint({ threadId });
 			}
-			// Текст/архивы/бинарники доезжают до внешнего агента тем же общим блоком, что и в родном чате:
-			// текст — очищенный и в рамке данных, архив и бинарник — манифестом без сырых байтов
-			const agentAttachmentBlocks = buildAttachmentPromptBlocks(files, (content, label) => this._promptGuard.sanitizeFileContent(content, label));
+			// Текст/архивы/бинарники уходят агенту вложениями, а не склеенной заранее строкой: блок для
+			// промпта собирает сам раннер тем же общим helper'ом, а sanitize остаётся здесь, у PromptGuard
 			this._wrapRunAgentToNotify(this._acpRunner.send({
 				threadId,
-				text: agentAttachmentBlocks ? `${userMessage}\n\n${agentAttachmentBlocks}` : userMessage,
+				text: userMessage,
 				displayContent: displayContent || userMessage,
 				selections: _chatSelections ?? thread.state.stagingSelections,
 				images,
 				pdfs,
+				files,
+				sanitizeFileContent: (text, label) => this._promptGuard.sanitizeFileContent(text, label),
 			}), threadId);
 			return;
 		}
@@ -10614,14 +10615,15 @@ We only need to do it for files that were edited since `from`, ie files between 
 	// — keeps trim runs amortised, no need for two separate settings.
 	private static readonly TRIM_HEADROOM = 100;
 
-	addPendingInjection(threadId: string, text: string, images?: ChatImageAttachment[], pdfs?: ChatPDFAttachment[]): void {
+	addPendingInjection(threadId: string, text: string, images?: ChatImageAttachment[], pdfs?: ChatPDFAttachment[], files?: ChatFileAttachment[]): void {
 		const t = text.trim();
 		const imgs = images ?? [];
 		const docs = pdfs ?? [];
-		// Allow queueing an attachment-only note (no text) — otherwise images/PDFs would be silently dropped.
-		if (!t && imgs.length === 0 && docs.length === 0) { return; }
+		const attachments = files ?? [];
+		// Allow queueing an attachment-only note (no text) — otherwise images/PDFs/files would be silently dropped.
+		if (!t && imgs.length === 0 && docs.length === 0 && attachments.length === 0) { return; }
 		const cur = this.state.allThreads[threadId]?.state.pendingInjections ?? [];
-		const note: PendingInjection = { text: t, images: imgs.length ? imgs : undefined, pdfs: docs.length ? docs : undefined };
+		const note: PendingInjection = { text: t, images: imgs.length ? imgs : undefined, pdfs: docs.length ? docs : undefined, files: attachments.length ? attachments : undefined };
 		this._setThreadState(threadId, { pendingInjections: [...cur, note] });
 	}
 
@@ -10746,10 +10748,15 @@ We only need to do it for files that were edited since `from`, ie files between 
 		const texts = pending.map(p => p.text).filter(t => t.length > 0);
 		const images = pending.flatMap(p => p.images ?? []);
 		const pdfs = pending.flatMap(p => p.pdfs ?? []);
+		const files = pending.flatMap(p => p.files ?? []);
 		const content = '[Контекст, добавленный в ходе выполнения]\n' + texts.join('\n\n');
+		// Файлы из очереди идут в промпт тем же общим блоком, что и при обычной отправке: текст после
+		// PromptGuard и в рамке данных, архив/бинарник — манифестом, без сырых байтов
+		const attachmentBlocks = buildAttachmentPromptBlocks(files, (text, label) => this._promptGuard.sanitizeFileContent(text, label));
+		const promptContent = attachmentBlocks ? `${content}\n\n${attachmentBlocks}` : content;
 		this._setThreadState(threadId, { pendingInjections: [] });
-		this._addMessageToThread(threadId, { role: 'user', content, displayContent: content, selections: [], images, pdfs, state: defaultMessageState });
-		vibeLog.warn('chatThreadService', `[inject] подмешан контекст к следующему хопу (${pending.length} заметок, ${images.length} изобр., ${pdfs.length} PDF)`);
+		this._addMessageToThread(threadId, { role: 'user', content: promptContent, displayContent: content, selections: [], images, pdfs, files: files.length > 0 ? files : undefined, state: defaultMessageState });
+		vibeLog.warn('chatThreadService', `[inject] подмешан контекст к следующему хопу (${pending.length} заметок, ${images.length} изобр., ${pdfs.length} PDF, ${files.length} файлов)`);
 	}
 
 	/** Run ended (genuine completion / «Продолжить» stall) but context the user queued mid-run never got
@@ -10762,11 +10769,13 @@ We only need to do it for files that were edited since `from`, ie files between 
 		const content = pending.map(p => p.text).filter(t => t.length > 0).join('\n\n');
 		const images = pending.flatMap(p => p.images ?? []);
 		const pdfs = pending.flatMap(p => p.pdfs ?? []);
+		// Файлы очереди доживают до хода целиком: их блок в промпт собирает обычная отправка
+		const files = pending.flatMap(p => p.files ?? []);
 		this._setThreadState(threadId, { pendingInjections: [] }); // clear FIRST to avoid a re-entrant double-send
-		vibeLog.warn('chatThreadService', `[inject] ход завершён с непустым буфером — досылаю как новый ход (${pending.length} заметок, ${images.length} изобр., ${pdfs.length} PDF)`);
+		vibeLog.warn('chatThreadService', `[inject] ход завершён с непустым буфером — досылаю как новый ход (${pending.length} заметок, ${images.length} изобр., ${pdfs.length} PDF, ${files.length} файлов)`);
 		// Deferred: we are inside the _setStreamState funnel; let the current state update settle before
 		// starting a new turn (which re-enters _setStreamState).
-		queueMicrotask(() => { void this._addUserMessageAndStreamResponse({ userMessage: content, threadId, displayContent: content, images, pdfs }); });
+		queueMicrotask(() => { void this._addUserMessageAndStreamResponse({ userMessage: content, threadId, displayContent: content, images, pdfs, files: files.length > 0 ? files : undefined }); });
 	}
 
 	/**
