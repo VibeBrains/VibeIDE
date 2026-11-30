@@ -86,6 +86,13 @@ function normalizeNewlines(text: string): string {
 	return text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 }
 
+const ANSI_ESCAPE_SEQUENCE = /\u001B\][^\u0007]*(?:\u0007|\u001B\\)|\u001B\[[0-?]*[ -/]*[@-~]|\u001B[@-_]/g;
+
+/** Цвета и служебные команды терминала не являются содержимым журнала */
+export function stripAnsiEscapeSequences(text: string): string {
+	return text.replace(ANSI_ESCAPE_SEQUENCE, '');
+}
+
 /** Строгий UTF-8: невалидный байт — не текст. Обрезанный на границе символа хвост допускается */
 function decodeUtf8Strict(bytes: Uint8Array, allowTrimmedTail: boolean): string | undefined {
 	const attempts = allowTrimmedTail ? [0, 1, 2, 3] : [0];
@@ -132,6 +139,7 @@ export async function readAttachmentText(file: File): Promise<AttachmentTextRead
 	if (decoded === undefined) {
 		return { text: '', truncated, error: 'не удалось прочитать файл как текст: ожидается UTF-8 или UTF-16LE' };
 	}
+	decoded = stripAnsiEscapeSequences(decoded);
 	if (DISALLOWED_CONTROLS.test(decoded)) {
 		return { text: '', truncated, error: 'файл не текст: в содержимом управляющие байты' };
 	}

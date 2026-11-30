@@ -10,6 +10,8 @@
 // молча теряет файл. Распаковки архивов здесь нет: архив принимается манифестом (см.
 // common/chatFileAttachments.ts).
 
+import { stripAnsiEscapeSequences } from '../common/chatFileAttachments.js';
+
 /** Сколько байт начала файла читается, чтобы принять решение по содержимому */
 export const ATTACHMENT_SNIFF_BYTES = 8 * 1024;
 
@@ -164,11 +166,11 @@ function looksLikeText(sample: Uint8Array, truncated: boolean): boolean {
 	const hasUtf16Bom = sample.length >= 2 && sample[0] === 0xFF && sample[1] === 0xFE;
 	if (hasUtf16Bom) {
 		const body = sample.subarray(2, truncated ? 2 + ((sample.length - 2) & ~1) : sample.length);
-		const decoded = new TextDecoder('utf-16le').decode(body);
+		const decoded = stripAnsiEscapeSequences(new TextDecoder('utf-16le').decode(body));
 		return !DISALLOWED_CONTROLS.test(decoded);
 	}
 	const decoded = decodeUtf8Strict(hasUtf8Bom ? sample.subarray(3) : sample, truncated);
-	return decoded !== undefined && !DISALLOWED_CONTROLS.test(decoded);
+	return decoded !== undefined && !DISALLOWED_CONTROLS.test(stripAnsiEscapeSequences(decoded));
 }
 
 interface Classification {

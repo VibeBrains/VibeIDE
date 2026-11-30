@@ -237,6 +237,24 @@ suite('chat file attachments (текст и манифест)', () => {
 		assert.strictEqual(read.text, body);
 	});
 
+	test('ANSI-цвета терминала удаляются, а цветной журнал остаётся текстовым вложением', async () => {
+		const colored = '\u001b[1m\u001b[92mFinished\u001b[0m dev profile\n\u001b]0;Famulex\u0007VITE ready\n';
+		const file = textFile('desktop-dev.log', [...utf8(colored)]);
+		const read = await readAttachmentText(file);
+		const routed = await routeAttachmentFiles([file]);
+
+		assert.strictEqual(read.error, undefined);
+		assert.strictEqual(read.text, 'Finished dev profile\nVITE ready\n');
+		assert.deepStrictEqual(routed.texts, [file]);
+	});
+
+	test('остальные управляющие байты по-прежнему отклоняются', async () => {
+		const read = await readAttachmentText(textFile('binary.log', [...utf8('text\u0003binary')]));
+
+		assert.strictEqual(read.text, '');
+		assert.match(read.error ?? '', /управляющие байты/);
+	});
+
 	test('невалидный UTF-8 не притворяется текстом, а даёт видимую ошибку', async () => {
 		const read = await readAttachmentText(textFile('broken.log', [0x41, 0xFF, 0xFE, 0x42]));
 		assert.strictEqual(read.text, '');
