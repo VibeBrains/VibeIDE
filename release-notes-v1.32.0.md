@@ -18,8 +18,9 @@
 
 ## 📦 Сборка
 
-- **macOS arm64:** оформленный DMG и portable ZIP. Подпись ad-hoc, поэтому при первом запуске Gatekeeper может потребовать «Открыть в любом случае» / «Open Anyway».
+- **macOS x64 и arm64:** оформленный DMG и portable ZIP. Подпись ad-hoc, поэтому при первом запуске Gatekeeper может потребовать «Открыть в любом случае» / «Open Anyway».
 - **Windows x64 и arm64:** installer и portable ZIP. Приложение не подписано коммерческим сертификатом, поэтому SmartScreen может показать предупреждение «Неизвестный издатель».
+- **Linux x64 и arm64:** DEB, RPM и portable tar.gz.
 
 ---
 
