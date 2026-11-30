@@ -1538,12 +1538,12 @@ const formatAttachmentSize = (bytes: number): string => {
  * Чипы универсальных вложений — текста, архива и бинарника — встают рядом с PDF.
  *
  * WHY отдельный список: раньше такие файлы либо молча терялись, либо уезжали в промпт без следа
- * в интерфейсе. Человек должен видеть, что прикреплено, убирать это одним кликом и понимать, что
- * у архива и бинарника уедет манифест, а не содержимое — причина живёт в подсказке чипа.
+ * в интерфейсе. Человек должен видеть, что прикреплено, и понимать, что у архива и бинарника
+ * уедет манифест, а не содержимое — причина живёт в подсказке чипа. Удаление есть только в композере.
  */
 const FileAttachmentList: React.FC<{
 	attachments: readonly ChatFileAttachment[];
-	onRemove: (id: string) => void;
+	onRemove?: (id: string) => void;
 }> = ({ attachments, onRemove }) => {
 	if (attachments.length === 0) { return null; }
 	return (
@@ -1571,14 +1571,14 @@ const FileAttachmentList: React.FC<{
 								<span className="truncate">{detail}</span>
 							</div>
 						</div>
-						<button
+						{onRemove && <button
 							type="button"
 							onClick={() => onRemove(attachment.id)}
 							aria-label={`Убрать вложение ${attachment.filename}`}
 							className="flex-shrink-0 p-1 rounded hover:bg-vibe-bg-2 text-vibe-fg-4 hover:text-vibe-fg-2 transition-colors"
 						>
 							<X size={12} />
-						</button>
+						</button>}
 					</div>
 				);
 			})}
@@ -2685,7 +2685,8 @@ const UserMessageComponent = ({ chatMessage, messageIdx, isCheckpointGhost, curr
 	if (mode === 'display') {
 		const hasImages = chatMessage.images && chatMessage.images.length > 0;
 		const hasPDFs = chatMessage.pdfs && chatMessage.pdfs.length > 0;
-		const hasAttachments = hasImages || hasPDFs;
+		const hasFiles = chatMessage.files && chatMessage.files.length > 0;
+		const hasAttachments = hasImages || hasPDFs || hasFiles;
 
 		chatbubbleContents = <>
 			<SelectedFiles type='past' messageIdx={messageIdx} selections={chatMessage.selections || []} />
@@ -2703,6 +2704,7 @@ const UserMessageComponent = ({ chatMessage, messageIdx, isCheckpointGhost, curr
 					/>
 				</div>
 			)}
+			{hasFiles && <FileAttachmentList attachments={chatMessage.files ?? []} />}
 			{chatMessage.displayContent && (
 				<span className='px-0.5'>{renderWithSkillHighlights(chatMessage.displayContent)}</span>
 			)}
