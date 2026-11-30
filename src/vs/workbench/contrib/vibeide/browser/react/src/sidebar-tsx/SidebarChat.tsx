@@ -68,6 +68,7 @@ import { trackRenderLoop } from '../util/renderLoopGuard.js';
 import type { ProviderRefusalDiagnostics } from '../../../../common/sendLLMMessageTypes.js';
 import { useImageAttachments } from '../util/useImageAttachments.js';
 import { routeAttachmentFiles, unsupportedAttachmentsMessage } from '../../../attachmentFileRouting.js';
+import { getPathForFile } from '../../../../../../../platform/dnd/browser/dnd.js';
 import { ChatFileAttachment, ChatFileAttachmentInput, attachmentErrorMessage, createChatFileAttachments } from '../../../../common/chatFileAttachments.js';
 import { usePDFAttachments } from '../util/usePDFAttachments.js';
 import { PDFAttachmentList } from '../util/PDFAttachmentList.js';
@@ -1662,7 +1663,7 @@ export const VibeChatArea: React.FC<VibeideChatAreaProps> = ({
 
 	// Один разбор на все входы: await обязателен — routeAttachmentFiles читает первые 8 KiB файла,
 	// без await у промиса нет ни images, ни pdfs, и drop/скрепка падали на первом же файле.
-	const dispatchRouted = async (routed: Awaited<ReturnType<typeof routeAttachmentFiles>>) => {
+	const dispatchRouted = async (routed: Awaited<ReturnType<typeof routeAttachmentFiles>>, sourcePaths: ReadonlyMap<File, string>) => {
 		if (routed.images.length > 0 && onImageDrop) {
 			onImageDrop(routed.images);
 		}
@@ -1673,9 +1674,9 @@ export const VibeChatArea: React.FC<VibeideChatAreaProps> = ({
 		// содержимым, архив и бинарник — манифестом. Наружу отдаём входы для createChatFileAttachments:
 		// читает файл и применяет капы тот, кто владеет состоянием чипов.
 		const generic: ChatFileAttachmentInput[] = [
-			...routed.texts.map(file => ({ file, kind: 'text' as const })),
-			...routed.archives.map(file => ({ file, kind: 'archive' as const })),
-			...routed.binaries.map(file => ({ file, kind: 'binary' as const })),
+			...routed.texts.map(file => ({ file, kind: 'text' as const, sourcePath: sourcePaths.get(file) })),
+			...routed.archives.map(file => ({ file, kind: 'archive' as const, sourcePath: sourcePaths.get(file) })),
+			...routed.binaries.map(file => ({ file, kind: 'binary' as const, sourcePath: sourcePaths.get(file) })),
 		];
 		if (generic.length > 0 && onFilesDrop) {
 			await onFilesDrop(generic);
@@ -1687,8 +1688,13 @@ export const VibeChatArea: React.FC<VibeideChatAreaProps> = ({
 	};
 
 	/** Один и тот же маршрут для drop, скрепки и paste: разбор всегда дожидаются, не «на месте» */
-	const routeAndDispatch = async (files: File[]) => {
-		await dispatchRouted(await routeAttachmentFiles(files));
+	const routeAndDispatch = async (files: File[], knownPaths?: ReadonlyMap<File, string>) => {
+		const sourcePaths = new Map<File, string>();
+		for (const file of files) {
+			const sourcePath = knownPaths?.get(file) ?? getPathForFile(file);
+			if (sourcePath) { sourcePaths.set(file, sourcePath); }
+		}
+		await dispatchRouted(await routeAttachmentFiles(files), sourcePaths);
 	};
 
 	const handleDrop = async (e: React.DragEvent) => {
@@ -1723,17 +1729,20 @@ export const VibeChatArea: React.FC<VibeideChatAreaProps> = ({
 		void (async () => {
 			const fileService = accessor.get('IFileService');
 			const files: File[] = [];
+			const sourcePaths = new Map<File, string>();
 			for (const path of paths) {
 				try {
 					const content = await fileService.readFile(URI.file(path));
 					const name = path.split(/[\\/]/).pop() || path;
-					files.push(new globalThis.File([content.value.toString()], name, { type: 'text/plain' }));
+					const file = new globalThis.File([content.value.toString()], name, { type: 'text/plain' });
+					files.push(file);
+					sourcePaths.set(file, path);
 				} catch {
 					// Путь был в буфере, но файла нет: сообщаем по-русски, а не молчим.
 					accessor.get('INotificationService').warn(describeMissingFileRu(path));
 				}
 			}
-			if (files.length > 0) { await routeAndDispatch(files); }
+			if (files.length > 0) { await routeAndDispatch(files, sourcePaths); }
 		})();
 	};
 

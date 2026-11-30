@@ -145,4 +145,23 @@ suite('архив как вложение — осмотр превращает�
 
 		assert.strictEqual(attachmentErrorMessage(attachment), undefined);
 	});
+
+	test('полный путь сохраняется во вложении и доезжает до промпта', async () => {
+		const attachment = await createChatFileAttachment({
+			file: archiveFile('project.zip', RAW_BYTES),
+			kind: 'archive',
+			sourcePath: '/tmp/project "quoted"/project.zip',
+		}, async () => INSPECTION);
+		const prompt = buildAttachmentPromptBlocks([attachment]);
+
+		assert.strictEqual(attachment.sourcePath, '/tmp/project "quoted"/project.zip');
+		assert.match(prompt, /path="\/tmp\/project _quoted_\/project\.zip"/);
+	});
+
+	test('без системного пути атрибут path не выдумывается', async () => {
+		const attachment = await createChatFileAttachment({ file: archiveFile('project.zip', RAW_BYTES), kind: 'archive' }, async () => INSPECTION);
+
+		assert.strictEqual(attachment.sourcePath, undefined);
+		assert.ok(!buildAttachmentPromptBlocks([attachment]).includes(' path='));
+	});
 });
