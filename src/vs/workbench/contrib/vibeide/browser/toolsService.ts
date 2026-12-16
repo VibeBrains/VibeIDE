@@ -1228,7 +1228,8 @@ export class ToolsService extends Disposable implements IToolsService {
 				// missing/non-string summary must not reject the call (that would re-stall the loop).
 				const summaryUnknown = (params as { summary?: unknown }).summary;
 				const summary = typeof summaryUnknown === 'string' ? summaryUnknown : '';
-				return { summary };
+				const problemUnknown = (params as { problem?: unknown }).problem;
+				return { summary, ...(typeof problemUnknown === 'string' && problemUnknown.trim() ? { problem: problemUnknown } : {}) };
 			},
 
 			run_code_mode: (params: RawToolParamsObj) => {

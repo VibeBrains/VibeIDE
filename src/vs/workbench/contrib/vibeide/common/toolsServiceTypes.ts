@@ -133,7 +133,7 @@ export type BuiltinToolCallParams = {
 	/** `source` is a link, or a path already resolved and checked like a read_file path; `question` is what to find out */
 	'watch_media': { source: string; question: string | null };
 	// ---
-	'vibe_complete': { summary: string };
+	'vibe_complete': { summary: string; problem?: string };
 	// Один скрипт вместо серии вызовов: внутри он сам зовёт `tools.<имя>(args)`
 	'run_code_mode': { script: string };
 	// Достаёт схемы отложенных инструментов; maxResults ограничен TOOL_SEARCH_MAX_RESULTS_LIMIT
@@ -332,7 +332,7 @@ export type BuiltinToolResultType = {
 	// `loaded` — имена, которые теперь видны модели; `matches` — что она о них узнала
 	'tool_search': { loaded: string[]; matches: IToolSearchMatch[] };
 	// ---
-	'vibe_complete': { summary: string };
+	'vibe_complete': { summary: string; problem?: string };
 };
 
 

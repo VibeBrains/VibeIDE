@@ -36,7 +36,7 @@ import { IVibeSpendLedgerService } from './vibeSpendLedgerService.js';
 import { commandEscapesScope, describeCommandEscape } from '../common/commandEscapesScope.js';
 import { commandPathsOutsideScope, describeOutsidePaths } from '../common/commandPathsOutsideScope.js';
 import { decideToolApproval, isAutonomousPermissionMode, toolCallFactsOf } from '../common/chatPermissionMode.js';
-import { decideStop, hopTokenCost, truncateSummary, summaryTail, RESULT_SUMMARY_MAX_CHARS, chatModeForAllowedTools, collectPathsFromRawParams, buildExploreReport, buildSubagentTaskMessage, stopReasonToRussian, SUBAGENT_MAX_DENIED_ACTIONS, SubagentStopReason } from '../common/subagentLoopPolicy.js';
+import { decideStop, hopTokenCost, truncateSummary, summaryTail, RESULT_SUMMARY_MAX_CHARS, chatModeForAllowedTools, collectPathsFromRawParams, buildExploreReport, buildSubagentTaskMessage, reportedProblem, stopReasonToRussian, subagentBudgetNote, SUBAGENT_MAX_DENIED_ACTIONS, SubagentStopReason } from '../common/subagentLoopPolicy.js';
 import { IConvertToLLMMessageService } from './convertToLLMMessageService.js';
 import { IToolsService } from './toolsService.js';
 import { IVibeAgentActivityLogService } from './vibeAgentActivityLogService.js';
@@ -371,6 +371,16 @@ class VibeSubagentRunnerService extends Disposable implements IVibeSubagentRunne
 				const completeSummary = toolCall
 					? String(toolCall.rawParams['summary'] ?? toolCall.rawParams['result'] ?? lastText)
 					: lastText;
+				// A problem with the task or the environment stops the run as «stopped», not «success»: the parent
+				// must not read an unresolved obstacle as a finished job
+				const problem = toolCall && reportedProblem(toolCall.rawParams);
+				if (toolCall && problem) {
+					const done = String(toolCall.rawParams['summary'] ?? '').trim();
+					const problemSummary = `Задача не выполнена: ${problem}${done ? `\nСделано до остановки: ${done}` : ''}`;
+					this._activityLog.logError(`Subagent ${req.subagentId}: проблема с задачей или окружением за ${stepsDone} шаг(ов), ~${tokensUsedEst} ток. (оценка): ${problem}`);
+					history.push({ role: 'assistant', displayContent: hop.fullText || problemSummary, reasoning: '', anthropicReasoning: null });
+					return this._outcome(req, 'stopped', problemSummary, artifacts, tokensUsedEst, true, stopReasonToRussian('problem-reported'), touchedPaths, history, { stopCode: 'problem-reported', model: modelSelection, promptTokens: promptTokensUsed, completionTokens: completionTokensUsed, cachedTokens: cachedTokensUsed });
+				}
 				this._activityLog.logFinished(`Subagent ${req.subagentId}: завершено за ${stepsDone} шаг(ов), ~${tokensUsedEst} ток. (оценка)`);
 				// The final answer belongs to the conversation: a continuation that did not see it
 				// would be asked to rework an answer it never gave.
@@ -537,11 +547,15 @@ class VibeSubagentRunnerService extends Disposable implements IVibeSubagentRunne
 				if (WRITE_TOOL_NAMES.has(toolName)) { artifacts.push(...paths); }
 				// Not charged here — this result is re-sent as input on the next hop and counted
 				// via that hop's prompt tokens (avoids double-counting with hopTokenCost).
-				// eslint-disable-next-line local/code-no-dangerous-type-assertions -- internal ToolMessage builder widened to the ChatMessage union; tool params are loosely typed
+				// What the role may still spend, read from the limits this loop enforces. Not shown in an
+				// autonomous mode: there the limits extend by themselves, and a countdown the role trusts
+				// would make it wrap up work nobody asked it to cut. It rides the new tail message, so the
+				// cached prefix is not touched.
+				const budgetNote = autonomous ? undefined : subagentBudgetNote({ stepsDone, tokensUsedEst, nowMs: Date.now() }, limits);				// eslint-disable-next-line local/code-no-dangerous-type-assertions -- internal ToolMessage builder widened to the ChatMessage union; tool params are loosely typed
 				history.push({
 					role: 'tool', type: 'success', result: result as never,
 					name: toolName as ToolName, params: params as never,
-					content,
+					content: budgetNote ? `${content}\n\n${budgetNote}` : content,
 					id: toolCall.id || generateUuid(), rawParams: toolCall.rawParams, mcpServerName: undefined,
 				} as ChatMessage);
 			} catch (e) {
@@ -730,6 +744,7 @@ class VibeSubagentRunnerService extends Disposable implements IVibeSubagentRunne
 					outputTokens: usage.completionTokens ?? 0,
 					cachedInputTokens: usage.cachedInputTokens ?? 0,
 					cacheWriteTokens: usage.cacheWriteTokens ?? 0,
+					schemaTokens: usage.schemaTokensEst ?? 0,
 					price: capabilities.cost,
 				});
 			} catch (err) {

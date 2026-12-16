@@ -57,7 +57,7 @@ export interface SubagentLoopState {
 	readonly cancelled: boolean;
 }
 
-export type SubagentStopReason = 'cancelled' | 'max-steps' | 'deadline' | 'token-budget' | 'denied-actions';
+export type SubagentStopReason = 'cancelled' | 'max-steps' | 'deadline' | 'token-budget' | 'denied-actions' | 'problem-reported';
 
 /** Decide whether the loop must stop BEFORE the next LLM hop. `undefined` = keep going. */
 export function decideStop(state: SubagentLoopState, limits: SubagentLoopLimits): SubagentStopReason | undefined {
@@ -69,6 +69,67 @@ export function decideStop(state: SubagentLoopState, limits: SubagentLoopLimits)
 	return undefined;
 }
 
+/**
+ * What the role is told about the limits its run will actually be stopped at.
+ *
+ * The limits were enforced but never shown, so a role could not plan around them: it learned the
+ * quota existed from the stop summary, after the work was already cut. Unlimited limits are left out
+ * of the text, steps always are in it. The caller appends it to a NEW tail message — a countdown inside
+ * the cached prefix would invalidate the provider's cache on every hop.
+ */
+export function subagentBudgetNote(state: Pick<SubagentLoopState, 'stepsDone' | 'tokensUsedEst' | 'nowMs'>, limits: SubagentLoopLimits): string {
+	const stepsLeft = limits.maxSteps - state.stepsDone;
+	const tokensLeft = limits.maxTokensEst > 0 ? limits.maxTokensEst - state.tokensUsedEst : undefined;
+	const msLeft = limits.deadlineAtMs > 0 ? limits.deadlineAtMs - state.nowMs : undefined;
+	const parts: string[] = [];
+	parts.push(`шаг ${state.stepsDone + 1} из ${limits.maxSteps}`);
+	if (tokensLeft !== undefined) { parts.push(`токенов ~${Math.round(state.tokensUsedEst / 1000)}K из ${Math.round(limits.maxTokensEst / 1000)}K (оценка)`); }
+	if (msLeft !== undefined) {
+		const minutesLeft = Math.ceil(msLeft / 60_000);
+		parts.push(minutesLeft <= 1 ? 'времени осталось меньше минуты' : `времени осталось ~${minutesLeft} мин`);
+	}
+	// The first limit that is almost gone names what the role should stop doing. Steps count down in
+	// whole hops, so one left is already the last one; the wall clock has no known total here, so
+	// its threshold is an absolute minute.
+	const low = stepsLeft <= 1
+		? 'шагов'
+		: tokensLeft !== undefined && tokensLeft <= limits.maxTokensEst * 0.25
+			? 'токенов'
+			: msLeft !== undefined && msLeft <= 60_000
+				? 'времени'
+				: undefined;
+	const wrapUp = low !== undefined
+		? ` Почти исчерпан лимит ${low}: не начинай новую работу — зафиксируй, что сделано и что осталось, и заверши ход инструментом vibe_complete.`
+		: '';
+	return `[Бюджет VibeIDE на этот прогон: ${parts.join(', ')}. Роль будет остановлена, когда какой-то из лимитов исчерпается; частичный результат сохраняется.]${wrapUp}`;
+}
+
+/** Сколько знаков проблемы оставить в итоге: суть и что уже пробовали, без простыни */
+const PROBLEM_MAX_CHARS = 600;
+
+/**
+ * Проблема, заявленная ролью в `vibe_complete`, — или `undefined`, если роль завершила работу обычным образом
+ *
+ * Роль без человека не может переспросить. Без этого поля она либо тратит бюджет на обход препятствия,
+ * либо выдаёт незадачу за выполненную. Пустая и нестроковая — не проблема
+ */
+export function reportedProblem(rawParams: Readonly<Record<string, unknown>> | undefined): string | undefined {
+	const value = rawParams?.['problem'];
+	if (typeof value !== 'string') { return undefined; }
+	const trimmed = value.trim();
+	return trimmed ? trimToChars(trimmed, PROBLEM_MAX_CHARS) : undefined;
+}
+
+const ELLIPSIS = ' … ';
+
+/** Обрезать текст до `max` знаков, пометив обрезанную середину: у проблемы важно и начало, и чем кончились пробы */
+function trimToChars(text: string, max: number): string {
+	if (text.length <= max) { return text; }
+	const head = Math.floor((max - ELLIPSIS.length) * 0.7);
+	const tail = max - ELLIPSIS.length - head;
+	return `${text.slice(0, head).trimEnd()}${ELLIPSIS}${text.slice(-tail).trimStart()}`;
+}
+
 export function stopReasonToRussian(reason: SubagentStopReason): string {
 	switch (reason) {
 		case 'cancelled': return 'отменён родителем';
@@ -76,6 +137,7 @@ export function stopReasonToRussian(reason: SubagentStopReason): string {
 		case 'deadline': return 'исчерпан лимит времени';
 		case 'token-budget': return 'исчерпана токен-квота';
 		case 'denied-actions': return 'модель повторно вызывала недоступные роли инструменты или с неверными параметрами (не одобрение — отбраковал раннер)';
+		case 'problem-reported': return 'роль сообщила о проблеме с задачей или окружением';
 	}
 }
 
@@ -155,5 +217,6 @@ export function buildSubagentTaskMessage(opts: { displayName: string; systemAppe
 	if (opts.contextItems?.length) { parts.push(`Контекст (файлы/ссылки): ${opts.contextItems.join(', ')}`); }
 	if (opts.diff?.trim()) { parts.push(opts.diff.trim()); }
 	parts.push('Работай автономно. Когда задача выполнена — заверши ход инструментом vibe_complete с кратким итогом (если vibe_complete недоступен — просто закончи ответ кратким итогом без вызова инструментов).');
+	parts.push(`Если продолжать нельзя из-за самой задачи или окружения — не обходи препятствие наугад и не выдавай незаданное за сделанное: вызови vibe_complete с полем problem (что мешает и что уже пробовал).`);
 	return parts.join('\n\n');
 }
