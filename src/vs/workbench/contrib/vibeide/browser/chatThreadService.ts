@@ -43,6 +43,7 @@ import { retiredForAutoPick } from '../common/modelDeprecation.js';
 import { ProviderRefusalDiagnostics, AnthropicReasoning, getErrorMessage, LLMChatMessage, LLMFinishNotice, LLMTokenUsage, parseContextOverflowError, parseEmptyResponseError, RawToolCallObj, RawToolParamsObj } from '../common/sendLLMMessageTypes.js';
 import { isQuotaLow, pickRateLimitHeaders, ProviderQuotaSnapshot, tightestBucket } from '../common/providerQuota.js';
 import { IVibeSpendLedgerService } from './vibeSpendLedgerService.js';
+import { ImplicitFeedbackKind } from '../common/implicitFeedback.js';import { IVibeImplicitFeedbackService } from './vibeImplicitFeedbackService.js';
 import { ModelHealthTracker, HEALTH_FAILURE_THRESHOLD, HEALTH_WINDOW_MS, classifyProviderError } from '../common/modelHealthTracker.js';
 import { translateProviderError } from '../common/providerErrorTranslator.js';
 import { decideLlmRetry, firstRetryAfterSeconds, formatWaitDuration, LlmErrorFacts, LlmRetryContext, MAX_RETRY_AFTER_WAIT_SECONDS, unavailabilityOf } from '../common/llmErrorRetry.js';
@@ -1236,6 +1237,7 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 	constructor(
 		@IStorageService private readonly _storageService: IStorageService,
 		@IVibeSpendLedgerService private readonly _spendLedgerService: IVibeSpendLedgerService,
+		@IVibeImplicitFeedbackService private readonly _implicitFeedback: IVibeImplicitFeedbackService,
 		@IVibeideModelService private readonly _vibeideModelService: IVibeideModelService,
 		@ILLMMessageService private readonly _llmMessageService: ILLMMessageService,
 		@IToolsService private readonly _toolsService: IToolsService,
@@ -3793,10 +3795,11 @@ Output ONLY the JSON, no other text. Start with { and end with }.`;
 	 * остановил всё сразу. Пишется одной строкой с числом шагов до того: повтор после десятка шагов и повтор
 	 * сразу после ответа — разные сбои. По этим строкам в журнале видно, что чинить первым
 	 */
-	private _logImplicitFeedback(kind: string, threadId: string, detail?: string): void {
+	private _logImplicitFeedback(kind: ImplicitFeedbackKind, threadId: string, detail?: string): void {
 		const thread = this.state.allThreads[threadId];
 		const toolSteps = thread?.messages.filter(m => m.role === 'tool').length ?? -1;
 		vibeLog.info('implicitFeedback', kind, { threadId, toolSteps, ...(detail ? { detail } : {}) });
+		this._implicitFeedback.note(kind as ImplicitFeedbackKind, Math.max(0, toolSteps));
 	}
 
 	async retryOnModel(threadId: string, selection: ModelSelection): Promise<void> {

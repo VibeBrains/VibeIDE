@@ -14,7 +14,8 @@ import { IVibeDynamicProvidersService } from './vibeDynamicProvidersService.js';
 import { IVibeideSettingsService } from '../common/vibeideSettingsService.js';
 import { displayInfoOfProviderName, ProviderId } from '../common/vibeideSettingsTypes.js';
 import { SpendTotals } from '../common/spendLedger.js';
-import { IVibeToolContextCostService } from './vibeToolContextCostService.js';
+import { IVibeImplicitFeedbackService } from './vibeImplicitFeedbackService.js';
+import { implicitFeedbackLabel } from '../common/implicitFeedback.js';import { IVibeToolContextCostService } from './vibeToolContextCostService.js';
 
 export const IVibeProviderDashboardService = createDecorator<IVibeProviderDashboardService>('vibeProviderDashboardService');
 
@@ -53,6 +54,7 @@ class VibeProviderDashboardService extends Disposable implements IVibeProviderDa
 		@IVibeSpendLedgerService private readonly _ledger: IVibeSpendLedgerService,
 		@IVibeideSettingsService private readonly _settingsService: IVibeideSettingsService,
 		@IVibeToolContextCostService private readonly _toolCost: IVibeToolContextCostService,
+		@IVibeImplicitFeedbackService private readonly _feedback: IVibeImplicitFeedbackService,
 		@IVibeDynamicProvidersService private readonly _dynamicProviders: IVibeDynamicProvidersService,
 		@IVibeSubscriptionQuotaService private readonly _quota: IVibeSubscriptionQuotaService,
 	) {
@@ -80,6 +82,7 @@ class VibeProviderDashboardService extends Disposable implements IVibeProviderDa
 		lines.push(...this._perKeySection(), '');
 		lines.push(...this._spendSection());
 		lines.push('', ...this._contextTaxSection());
+		lines.push('', ...this._implicitFeedbackSection());
 
 		lines.push(
 			'',
@@ -175,12 +178,16 @@ class VibeProviderDashboardService extends Disposable implements IVibeProviderDa
 
 		const summary = WINDOWS.map(w => {
 			const t = this._ledger.totals(w.days);
-			return `| ${w.label} | ${costCell(t)} | ${t.requests} | ${tokens(t.inputTokens)} | ${tokens(t.outputTokens)} | ${tokens(t.cachedInputTokens)} |`;
+			// Доля описаний инструментов во входе — цена харнеса; «—» там, где схемы ещё не измерялись
+			const schemas = t.schemaTokens > 0 && t.inputTokens > 0
+				? `${tokens(t.schemaTokens)} (${Math.round(t.schemaTokens / t.inputTokens * 100)}%)`
+				: '—';
+			return `| ${w.label} | ${costCell(t)} | ${t.requests} | ${tokens(t.inputTokens)} | ${tokens(t.outputTokens)} | ${tokens(t.cachedInputTokens)} | ${schemas} |`;
 		});
 
 		lines.push(
-			'| Период | Стоимость | Запросов | Входные | Выходные | Из кэша |',
-			'|---|---|---|---|---|---|',
+			'| Период | Стоимость | Запросов | Входные | Выходные | Из кэша | Схемы инструментов |',
+			'|---|---|---|---|---|---|---|',
 			...summary,
 			'',
 		);
@@ -219,6 +226,24 @@ class VibeProviderDashboardService extends Disposable implements IVibeProviderDa
 		}
 
 		return lines;
+	}
+
+	/**
+	 * Неявная обратная связь: сколько раз человек молча исправлял работу агента
+	 */
+	private _implicitFeedbackSection(): string[] {
+		const tallies = this._feedback.totals().tallies;
+		return [
+			'## Неявная обратная связь',
+			'',
+			...(tallies.length
+				? [
+					'| Действие | Раз | Шагов до него в среднем |',
+					'|---|---|---|',
+					...tallies.map(t => `| ${implicitFeedbackLabel(t.kind)} | ${t.count} | ${t.count > 0 ? Math.round(t.toolSteps / t.count) : 0} |`),
+				]
+				: ['_Пока пусто — счёт появится после первого перезапуска шага или смены модели на зависшем ходе._']),
+		];
 	}
 
 	/**
