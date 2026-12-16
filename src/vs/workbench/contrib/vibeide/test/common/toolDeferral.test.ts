@@ -13,6 +13,7 @@ import {
 	loadedToolNamesOf,
 	partitionToolsForDeferral,
 	searchTools,
+	TOOL_SEARCH_MAX_RESULTS_DEFAULT,
 	TOOL_SEARCH_TOOL_NAME,
 	toolSchemaChars,
 	toolSchemasChars,
@@ -93,6 +94,31 @@ suite('toolDeferral', () => {
 			{ offered: names(result.offered), deferred: names(result.deferred) },
 			{ offered: ['read_file', 'edit_file', TOOL_SEARCH_TOOL_NAME], deferred: ['mcp_one'] },
 		);
+	});
+
+	test('auto без MCP: при пороге ниже веса встроенных схем откладываются только встроенные, и они находятся через tool_search', () => {
+		// Настоящий реестр без единого MCP: порог ниже веса схем, поэтому в отложенные уходит хвост реестра
+		const everything = availableTools('agent', undefined) ?? [];
+		const tools = everything.filter(t => t.name !== TOOL_SEARCH_TOOL_NAME);
+		const thresholdChars = toolSchemasChars(tools) - 5_000;
+		assert.ok(toolSchemasChars(tools) > DEFAULT_TOOL_SEARCH_THRESHOLD_CHARS || thresholdChars < toolSchemasChars(tools));
+		const result = partitionToolsForDeferral(tools, new Set(names(tools)), builtinTools[TOOL_SEARCH_TOOL_NAME], {
+			mode: 'auto',
+			thresholdChars,
+			loadedToolNames: new Set(),
+		});
+
+		assert.ok(result.deferred.length > 0, 'при пороге ниже веса схем что-то откладывается');
+		assert.ok(result.deferred.every(t => t.mcpServerName === undefined && !CORE_TOOL_NAMES.includes(t.name)), 'отложены только встроенные вне ядра');
+		assert.ok(toolSchemasChars(result.offered) <= thresholdChars, 'оставшиеся схемы вместе с tool_search влезают в порог');
+		assert.strictEqual(result.offered[result.offered.length - 1].name, TOOL_SEARCH_TOOL_NAME);
+
+		// Модель узнаёт имена из блока промпта и достаёт схему точным выбором
+		const block = deferredToolsPromptBlock(result.deferred);
+		assert.ok(block.includes('<deferred_tools>'));
+		assert.ok(block.includes(`Built-in: ${result.deferred.map(t => t.name).join(', ')}`));
+		const found = searchTools(`select:${result.deferred[0].name}`, result.deferred, TOOL_SEARCH_MAX_RESULTS_DEFAULT);
+		assert.deepStrictEqual(found.map(f => f.name), [result.deferred[0].name]);
 	});
 
 	test('уже загруженные инструменты не откладываются', () => {
