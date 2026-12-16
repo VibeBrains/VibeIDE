@@ -2451,6 +2451,7 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 		if (!thread) { return; }
 		const message = thread.messages[opts.messageIdx];
 		if (!message || message.role !== 'plan') { return; }
+		this._logImplicitFeedback('step-retry', opts.threadId);
 
 		const plan = message as PlanMessage;
 		const updatedSteps = plan.steps.map(step =>
@@ -3787,13 +3788,26 @@ Output ONLY the JSON, no other text. Start with { and end with }.`;
 		});
 	}
 
+	/**
+	 * Неявная обратная связь — сигнал сбоя без слов: человек перезапустил шаг, сменил модель на зависшем ходе,
+	 * остановил всё сразу. Пишется одной строкой с числом шагов до того: повтор после десятка шагов и повтор
+	 * сразу после ответа — разные сбои. По этим строкам в журнале видно, что чинить первым
+	 */
+	private _logImplicitFeedback(kind: string, threadId: string, detail?: string): void {
+		const thread = this.state.allThreads[threadId];
+		const toolSteps = thread?.messages.filter(m => m.role === 'tool').length ?? -1;
+		vibeLog.info('implicitFeedback', kind, { threadId, toolSteps, ...(detail ? { detail } : {}) });
+	}
+
 	async retryOnModel(threadId: string, selection: ModelSelection): Promise<void> {
+		this._logImplicitFeedback('model-switch-on-stall', threadId, `${selection.providerName}/${selection.modelName}`);
 		// The chat's model is the person's choice from now on, not a one-turn detour: the next message goes there too
 		await this._settingsService.setModelSelectionOfFeature('Chat', selection);
 		await this.retryStalledStream(threadId);
 	}
 
 	async emergencyStopAllAgents(): Promise<number> {
+		this._logImplicitFeedback('emergency-stop', '*');
 		let n = 0;
 		for (const threadId of Object.keys(this.streamState)) {
 			const st = this.streamState[threadId];
@@ -6694,6 +6708,7 @@ Output ONLY the JSON, no other text. Start with { and end with }.`;
 										outputTokens: usage.completionTokens ?? 0,
 										cachedInputTokens: usage.cachedInputTokens ?? 0,
 										cacheWriteTokens: usage.cacheWriteTokens ?? 0,
+										schemaTokens: usage.schemaTokensEst ?? 0,
 										price: capabilities.cost,
 									});
 								} catch (err) {
