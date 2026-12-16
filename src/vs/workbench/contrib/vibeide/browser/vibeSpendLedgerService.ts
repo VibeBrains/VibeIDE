@@ -43,6 +43,8 @@ export interface IVibeSpendLedgerService {
 		outputTokens: number;
 		cachedInputTokens?: number;
 		cacheWriteTokens?: number;
+		/** Tool schemas inside `inputTokens`, an estimate; not recorded — 0 */
+		schemaTokens?: number;
 		price?: ModelCost;
 	}): void;
 	/** Entries of the last `days` days (day 1 = today), newest day first. */
@@ -89,6 +91,8 @@ class VibeSpendLedgerService extends Disposable implements IVibeSpendLedgerServi
 		outputTokens: number;
 		cachedInputTokens?: number;
 		cacheWriteTokens?: number;
+		/** Tool schemas inside `inputTokens`, an estimate; not recorded — 0 */
+		schemaTokens?: number;
 		price?: ModelCost;
 	}): void {
 		// An exchange with no tokens carries no cost and no signal — recording it would only

@@ -210,9 +210,10 @@ class VibeProviderDashboardService extends Disposable implements IVibeProviderDa
 					inputTokens: acc.inputTokens + e.inputTokens,
 					outputTokens: acc.outputTokens + e.outputTokens,
 					cachedInputTokens: acc.cachedInputTokens + e.cachedInputTokens,
+					schemaTokens: acc.schemaTokens + (e.schemaTokens ?? 0),
 					costUsd: acc.costUsd + (e.costUsd ?? 0),
 					hasUnpriced: acc.hasUnpriced || e.costUsd === undefined,
-				}), { requests: 0, inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0, hasUnpriced: false });
+				}), { requests: 0, inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, schemaTokens: 0, costUsd: 0, hasUnpriced: false });
 				lines.push(`| ${day} | ${costCell(t)} | ${t.requests} |`);
 			}
 		}

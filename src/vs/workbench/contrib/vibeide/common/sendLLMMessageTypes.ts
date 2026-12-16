@@ -208,7 +208,7 @@ export type AnthropicReasoning = ({ type: 'thinking'; thinking: string; signatur
 // (knowledge/roadmap/tokenEconomy.md, A).
 // `cacheWriteTokens` — prompt tokens written INTO the cache, also a subset of promptTokens: vendors
 // that charge for them bill above the input rate, so the spend ledger prices them apart.
-export type LLMTokenUsage = { promptTokens?: number; completionTokens?: number; totalTokens?: number; cachedInputTokens?: number; cacheWriteTokens?: number };
+export type LLMTokenUsage = { promptTokens?: number; completionTokens?: number; totalTokens?: number; cachedInputTokens?: number; cacheWriteTokens?: number; schemaTokensEst?: number };
 
 export type OnText = (p: { fullText: string; fullReasoning: string; toolCall?: RawToolCallObj }) => void;
 // `providerQuota` — the key's remaining rate-limit allowance as the provider reported it on the
@@ -327,6 +327,8 @@ export type ServiceSendLLMMessageParams = {
 	toolSearchLoadedToolNames?: readonly string[];
 	/** Repeats of a failed request the SDK may make by itself — see `LLMRuntimeOptions.sdkMaxRetries`. */
 	sdkMaxRetries?: number;
+	/** Renderer-side only: предел веса тела запроса в байтах, 0 или не задан — не проверять. Читает `sendLLMMessageService` */
+	maxRequestBytes?: number;
 	/**
 	 * Renderer-side only (never forwarded over IPC): when true, this send is NOT folded into the
 	 * session token budget — neither the pre-send `checkBudget()` gate nor `recordUsage()`. Used by
@@ -414,6 +416,8 @@ export type LLMRuntimeOptions = {
 	 * Unset: the adapter's default, for callers that have no loop of their own
 	 */
 	sdkMaxRetries?: number;
+	/** Предел веса тела запроса в байтах; выше него запрос не отправляется и сразу получает отказ 413. Не задан или 0 — без предела */
+	maxRequestBytes?: number;
 	/** How Claude's adaptive thinking comes back on Anthropic's own API. See `vibeide.llm.claudeThinkingDisplay`. */
 	claudeThinkingDisplay?: ClaudeThinkingDisplay;
 	/** Outbound proxy URL for ALL LLM traffic (reach geo-blocked provider APIs through a foreign exit).

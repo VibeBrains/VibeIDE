@@ -30,7 +30,8 @@ import type { JSONObject, JSONSchema7 } from '@ai-sdk/provider';
 import { createHash } from 'crypto';
 import { generateUuid } from '../../../../../base/common/uuid.js';
 import { availableTools, InternalToolInfo } from '../../common/prompt/prompts.js';
-import { toolSchemasChars } from '../../common/prompt/toolDeferral.js';
+import { describeRequestSize, requestSizeExceeded } from '../../common/requestSizeGuard.js';
+import { toolSchemasChars, toolSchemasTokens } from '../../common/prompt/toolDeferral.js';
 import { toolInputSchema } from '../../common/toolInputSchema.js';
 import { TOOL_NAME_ALIASES, applyParamAliases } from '../../common/prompt/toolAliases.js';
 import { lenientJsonParseObject } from '../../common/lenientJson.js';
@@ -478,6 +479,8 @@ const makeCustomFetch = (opts: {
 	 * once on the headers, again if a `base_resp` refusal turns up in the body. Last call wins.
 	 */
 	onDiagnostics?: (diagnostics: ProviderRefusalDiagnostics) => void;
+	/** Предел веса тела в байтах; не задан или 0 — тело уходит каким получилось */
+	maxRequestBytes?: number;
 }): typeof globalThis.fetch => async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 	const requestsInWindow = requestRateWindow.record(opts.providerName, Date.now());
 	const fileKey = opts.fileKey;
@@ -488,6 +491,17 @@ const makeCustomFetch = (opts: {
 	const rewritten = opts.rewriteBody && typeof unsigned?.body === 'string' ? { ...unsigned, body: opts.rewriteBody(unsigned.body) } : unsigned;
 	const beta = opts.extraBeta?.();
 	const outgoing = beta ? { ...rewritten, headers: withAnthropicBeta(rewritten?.headers, beta) } : rewritten;
+	// Слишком тяжёлое тело не уходит в сеть: отказ приходит сразу и называет вес, а не после выгрузки мегабайтов.
+	// Ответ той же формы, что у провайдера, поэтому дальше он идёт общим путём 413.
+	const oversized = requestSizeExceeded(outgoing?.body as unknown as string, opts.maxRequestBytes);
+	if (oversized && opts.maxRequestBytes) {
+		const description = describeRequestSize(oversized, opts.maxRequestBytes);
+		vibeLog.warn('aiSdkAdapter', `${opts.providerName}: ${description}`);
+		return new Response(JSON.stringify({ error: { message: description, type: 'request_too_large' } }), {
+			status: 413,
+			headers: { 'content-type': 'application/json' },
+		});
+	}
 	const undiciInit = { ...(outgoing as unknown as UndiciFetchParams[1]), dispatcher: ensureSystemCADispatcher() };
 	const response = await (undiciFetch(undiciInput, undiciInit) as unknown as Promise<Response>);
 	// Cloned HERE, before the diagnostics tap below starts consuming the stream: `clone()` throws
@@ -1587,6 +1601,7 @@ export const sendViaAISdk = async (params: SendChatParams_Internal): Promise<voi
 	} : undefined;
 	const callFetch = makeCustomFetch({
 		providerName,
+		maxRequestBytes: runtimeOptions?.maxRequestBytes,
 		...(fileKey && fileKeyPlacement ? { fileKey: { headers: fileKeyPlacement.headers, query: { ...fileKey.query, ...fileKeyPlacement.query } } } : {}),
 		...(anthropicBodyPatch && Object.keys(anthropicBodyPatch).length > 0 ? { bodyPatch: anthropicBodyPatch } : {}),
 		...(anthropicWire && quirks.mirrorReasoningContent === true ? { unsignedThinking: true } : {}),
@@ -2303,6 +2318,7 @@ export const sendViaAISdk = async (params: SendChatParams_Internal): Promise<voi
 								totalTokens: typeof totTok === 'number' ? totTok : lastUsage?.totalTokens,
 								cachedInputTokens: typeof cachedTok === 'number' ? cachedTok : lastUsage?.cachedInputTokens,
 								cacheWriteTokens: typeof cacheWriteTok === 'number' ? cacheWriteTok : lastUsage?.cacheWriteTokens,
+								schemaTokensEst: toolSchemasTokens(offeredTools),
 							};
 						}
 						// One-time debug log: surface the exact shape returned by the
@@ -2352,7 +2368,7 @@ export const sendViaAISdk = async (params: SendChatParams_Internal): Promise<voi
 				lastFinishReason = result.finishReason;
 				lastRawFinishReason = result.rawFinishReason;
 				lastFinishMetadata = result.providerMetadata;
-				lastUsage = usageOfTotals(result.usage);
+				lastUsage = { ...usageOfTotals(result.usage), schemaTokensEst: toolSchemasTokens(offeredTools) };
 				onText({ fullText: fullTextSoFar, fullReasoning: fullReasoningSoFar, toolCall: buildPartialToolCallObj() });
 				deliverAnswer();
 				return;

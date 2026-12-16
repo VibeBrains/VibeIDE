@@ -29,6 +29,8 @@ export type SpendEntry = {
 	outputTokens: number;
 	/** Prompt-cache hits, already counted inside `inputTokens` — kept apart to show the saving. */
 	cachedInputTokens: number;
+	/** Tool schemas, already counted inside `inputTokens`. Absent on buckets written before it was measured. */
+	schemaTokens?: number;
 	/**
 	 * `undefined` when the price of the model is unknown — NOT zero. Zero means "free" and would
 	 * quietly understate the bill; unknown must stay visible as unknown.
@@ -127,6 +129,8 @@ export type SpendRecord = {
 	cachedInputTokens?: number;
 	/** Prompt-cache writes inside `inputTokens`. Priced, not stored: the bucket keeps the cost. */
 	cacheWriteTokens?: number;
+	/** Tool schemas in that prompt, an estimate — a part of `inputTokens`, kept apart to show what the harness costs. */
+	schemaTokens?: number;
 	price?: ModelCost;
 };
 
@@ -151,6 +155,7 @@ export function recordSpend(state: SpendLedgerState, record: SpendRecord): Spend
 			inputTokens: record.inputTokens,
 			outputTokens: record.outputTokens,
 			cachedInputTokens: cached,
+			...(record.schemaTokens ? { schemaTokens: record.schemaTokens } : {}),
 			costUsd: cost,
 		});
 	} else {
@@ -161,6 +166,7 @@ export function recordSpend(state: SpendLedgerState, record: SpendRecord): Spend
 			inputTokens: prev.inputTokens + record.inputTokens,
 			outputTokens: prev.outputTokens + record.outputTokens,
 			cachedInputTokens: prev.cachedInputTokens + cached,
+			schemaTokens: (prev.schemaTokens ?? 0) + (record.schemaTokens ?? 0),
 			// Unknown stays unknown only while nothing priced landed in the bucket; once a priced
 			// exchange arrives the bucket reports what IS known rather than nothing at all.
 			costUsd: prev.costUsd === undefined && cost === undefined
@@ -182,19 +188,22 @@ export type SpendTotals = {
 	inputTokens: number;
 	outputTokens: number;
 	cachedInputTokens: number;
+	/** Tool schemas inside `inputTokens`; 0 where nothing measured them. */
+	schemaTokens: number;
 	costUsd: number;
 	/** True when at least one bucket had no price — the total is a floor, not the full bill. */
 	hasUnpriced: boolean;
 };
 
 const emptyTotals = (): SpendTotals =>
-	({ requests: 0, inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0, hasUnpriced: false });
+	({ requests: 0, inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, schemaTokens: 0, costUsd: 0, hasUnpriced: false });
 
 const addInto = (into: SpendTotals, e: SpendEntry): SpendTotals => ({
 	requests: into.requests + e.requests,
 	inputTokens: into.inputTokens + e.inputTokens,
 	outputTokens: into.outputTokens + e.outputTokens,
 	cachedInputTokens: into.cachedInputTokens + e.cachedInputTokens,
+	schemaTokens: into.schemaTokens + (e.schemaTokens ?? 0),
 	costUsd: into.costUsd + (e.costUsd ?? 0),
 	hasUnpriced: into.hasUnpriced || e.costUsd === undefined,
 });

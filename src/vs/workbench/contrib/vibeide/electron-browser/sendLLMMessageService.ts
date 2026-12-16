@@ -462,6 +462,7 @@ export class LLMMessageService extends Disposable implements ILLMMessageService 
 			toolFallbackMode,
 			forceToolUse, // per-turn: agent loop forces tool_choice on the corrective nudge
 			...(sdkMaxRetries !== undefined ? { sdkMaxRetries } : {}), // a caller with its own retry loop turns the SDK's off
+			maxRequestBytes: this.configurationService.getValue<number>('vibeide.agent.maxRequestBytes'), // вес тела проверяется до отправки; 0 — без предела
 			proxyUrl: this.configurationService.getValue<string>('vibeide.llm.proxy.url'), // route provider traffic through a proxy (geo-block bypass)
 			claudeThinkingDisplay: claudeThinkingDisplayOf(this.configurationService.getValue<unknown>(CLAUDE_THINKING_DISPLAY_SETTING)), // how Claude's thinking comes back
 			...(extraBody ? { extraBody } : {}), // per-call body fields, e.g. a JSON Schema for an extraction

@@ -68,7 +68,13 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 			type: 'number',
 			default: DEFAULT_TOOL_SEARCH_THRESHOLD_CHARS,
 			minimum: 0,
-			description: localize('vibeide.agent.toolSearchThresholdChars', 'Порог отложенной загрузки в символах схем: когда суммарный размер схем больше него, режим `auto` начинает откладывать. Встроенные схемы в режиме агента весят около 51 тыс., поэтому без MCP откладывать нечего.'),
+			description: localize('vibeide.agent.toolSearchThresholdChars', 'Порог отложенной загрузки в символах схем: когда суммарный размер схем больше него, режим `auto` начинает откладывать. Встроенные схемы в режиме агента весят около 53 тыс., поэтому без MCP откладывать нечего.'),
+		},
+		'vibeide.agent.maxRequestBytes': {
+			type: 'number',
+			default: 0,
+			minimum: 0,
+			description: localize('vibeide.agent.maxRequestBytes', 'Предел веса запроса к модели в байтах: тяжелее — запрос не отправляется, а агент сразу получает отказ с размером запроса и долей вложений. 0 — не проверять (по умолчанию). Ориентир: 33554432 (32 МБ).'),
 		},
 		'vibeide.agent.runTestsAfterApply.enabled': {
 			type: 'boolean',

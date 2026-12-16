@@ -47,6 +47,28 @@ suite('spendLedger', () => {
 		}]);
 	});
 
+	test('tool schemas are kept apart inside input and summed per bucket; an unmeasured exchange adds nothing', () => {
+		const first = recordSpend(emptyLedger(), {
+			timestampMs: T0, providerId: 'anthropic', modelId: 'claude-x',
+			inputTokens: 10_000, outputTokens: 100, schemaTokens: 2_000, price: PRICE,
+		});
+		assert.strictEqual(first.entries[0].schemaTokens, 2_000);
+
+		const second = recordSpend(first, {
+			timestampMs: T0 + DAY, providerId: 'anthropic', modelId: 'claude-x',
+			inputTokens: 10_000, outputTokens: 100, price: PRICE,
+		});
+		// Дни разные: у второго дня схемы не измерены — поля нет, а не ноль «из ниоткуда»
+		assert.strictEqual(second.entries.find(e => e.day === dayKey(T0 + DAY))?.schemaTokens, undefined);
+
+		const sameDay = recordSpend(first, {
+			timestampMs: T0 + 60_000, providerId: 'anthropic', modelId: 'claude-x',
+			inputTokens: 5_000, outputTokens: 0, schemaTokens: 2_000, price: PRICE,
+		});
+		assert.strictEqual(sameDay.entries[0].schemaTokens, 4_000);
+		assert.strictEqual(totalsOf(sameDay.entries).schemaTokens, 4_000);
+	});
+
 	test('cache hits are billed at the cache rate, not the input rate', () => {
 		// 1M input of which 800k came from cache: 200k × $3 + 800k × $0.30 = 0.6 + 0.24.
 		// Rounded to cents on purpose — binary floating point makes 0.6 + 0.24 land on
