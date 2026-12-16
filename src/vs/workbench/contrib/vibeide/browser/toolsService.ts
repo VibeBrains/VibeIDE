@@ -3679,6 +3679,10 @@ export class ToolsService extends Disposable implements IToolsService {
 			},
 			tool_search: async ({ query, maxResults }) => {
 				const matches = searchTools(query, this._toolSearchCandidates(), maxResults);
+				// Момент, когда список инструментов в запросе меняется: следующая строка «cache miss» в журнале относится к ней
+				if (matches.length > 0) {
+					vibeLog.info('toolSearch', 'load', { names: matches.map(match => match.name) });
+				}
 				return { result: { loaded: matches.map(match => match.name), matches } };
 			},
 		};

@@ -16,6 +16,7 @@ import { TerminalLocation, IShellLaunchConfig } from '../../../../platform/termi
 import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
 import { ITerminalService, ITerminalInstance, ICreateTerminalOptions } from '../../../../workbench/contrib/terminal/browser/terminal.js';
 import { MAX_TERMINAL_BG_COMMAND_TIME, MAX_TERMINAL_CHARS, MAX_TERMINAL_INACTIVE_TIME } from '../common/prompt/prompts.js';
+import { vibeLog } from '../common/vibeLog.js';
 import { TerminalResolveReason } from '../common/toolsServiceTypes.js';
 import { timeout } from '../../../../base/common/async.js';
 import { truncateHeadTail } from '../common/toolHardening.js';
@@ -283,7 +284,11 @@ export class TerminalToolService extends Disposable implements ITerminalToolServ
 			lines.unshift(line);
 		}
 
-		const result = truncateHeadTail(removeAnsiEscapeCodes(lines.join('\n')), this.maxTerminalOutputChars());
+		const text = removeAnsiEscapeCodes(lines.join('\n'));
+		const result = truncateHeadTail(text, this.maxTerminalOutputChars());
+		if (text.length > this.maxTerminalOutputChars()) {
+			vibeLog.info('terminalOutput', 'capped', { command: '(чтение терминала)', charsBefore: text.length, cap: this.maxTerminalOutputChars() });
+		}
 		return result;
 	};
 
@@ -477,6 +482,10 @@ export class TerminalToolService extends Disposable implements ITerminalToolServ
 				const before = result.length;
 				result = compressCommandOutput(command, result, useProfiles);
 				this.tokenSavingsService.record('terminal', before, result.length);
+			}
+			// Длина до обрезки — только когда вывод обрезан: по этим строкам видно, как часто команды упираются в предел
+			if (result.length > this.maxTerminalOutputChars()) {
+				vibeLog.info('terminalOutput', 'capped', { command: command.slice(0, 120), charsBefore: result.length, cap: this.maxTerminalOutputChars() });
 			}
 			result = truncateHeadTail(result, this.maxTerminalOutputChars());
 			result = this.outputArchiveService.keep(command, rawForArchive, result);
