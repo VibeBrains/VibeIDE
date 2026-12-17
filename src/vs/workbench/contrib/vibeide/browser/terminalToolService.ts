@@ -22,7 +22,7 @@ import { timeout } from '../../../../base/common/async.js';
 import { truncateHeadTail } from '../common/toolHardening.js';
 import { compressCommandOutput } from '../common/commandOutputCompressor.js';
 import { IVibeTokenSavingsService } from './vibeTokenSavingsService.js';
-import { IVibeOutputArchiveService } from '../common/vibeOutputArchiveService.js';
+import { IVibeHarnessMetricsService } from './vibeHarnessMetricsService.js';import { IVibeOutputArchiveService } from '../common/vibeOutputArchiveService.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { generateUuid } from '../../../../base/common/uuid.js';
 
@@ -121,6 +121,7 @@ export class TerminalToolService extends Disposable implements ITerminalToolServ
 		@IConfigurationService private readonly configurationService: IConfigurationService,
 		@IVibeTokenSavingsService private readonly tokenSavingsService: IVibeTokenSavingsService,
 		@IVibeOutputArchiveService private readonly outputArchiveService: IVibeOutputArchiveService,
+		@IVibeHarnessMetricsService private readonly _harnessMetrics: IVibeHarnessMetricsService,
 	) {
 		super();
 
@@ -288,6 +289,7 @@ export class TerminalToolService extends Disposable implements ITerminalToolServ
 		const result = truncateHeadTail(text, this.maxTerminalOutputChars());
 		if (text.length > this.maxTerminalOutputChars()) {
 			vibeLog.info('terminalOutput', 'capped', { command: '(чтение терминала)', charsBefore: text.length, cap: this.maxTerminalOutputChars() });
+			this._harnessMetrics.noteCappedOutput(text.length);
 		}
 		return result;
 	};
@@ -486,6 +488,7 @@ export class TerminalToolService extends Disposable implements ITerminalToolServ
 			// Длина до обрезки — только когда вывод обрезан: по этим строкам видно, как часто команды упираются в предел
 			if (result.length > this.maxTerminalOutputChars()) {
 				vibeLog.info('terminalOutput', 'capped', { command: command.slice(0, 120), charsBefore: result.length, cap: this.maxTerminalOutputChars() });
+				this._harnessMetrics.noteCappedOutput(result.length);
 			}
 			result = truncateHeadTail(result, this.maxTerminalOutputChars());
 			result = this.outputArchiveService.keep(command, rawForArchive, result);

@@ -44,6 +44,7 @@ import { ProviderRefusalDiagnostics, AnthropicReasoning, getErrorMessage, LLMCha
 import { isQuotaLow, pickRateLimitHeaders, ProviderQuotaSnapshot, tightestBucket } from '../common/providerQuota.js';
 import { IVibeSpendLedgerService } from './vibeSpendLedgerService.js';
 import { ImplicitFeedbackKind } from '../common/implicitFeedback.js';import { IVibeImplicitFeedbackService } from './vibeImplicitFeedbackService.js';
+import { IVibeHarnessMetricsService } from './vibeHarnessMetricsService.js';
 import { ModelHealthTracker, HEALTH_FAILURE_THRESHOLD, HEALTH_WINDOW_MS, classifyProviderError } from '../common/modelHealthTracker.js';
 import { translateProviderError } from '../common/providerErrorTranslator.js';
 import { decideLlmRetry, firstRetryAfterSeconds, formatWaitDuration, LlmErrorFacts, LlmRetryContext, MAX_RETRY_AFTER_WAIT_SECONDS, unavailabilityOf } from '../common/llmErrorRetry.js';
@@ -1238,6 +1239,7 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 		@IStorageService private readonly _storageService: IStorageService,
 		@IVibeSpendLedgerService private readonly _spendLedgerService: IVibeSpendLedgerService,
 		@IVibeImplicitFeedbackService private readonly _implicitFeedback: IVibeImplicitFeedbackService,
+		@IVibeHarnessMetricsService private readonly _harnessMetrics: IVibeHarnessMetricsService,
 		@IVibeideModelService private readonly _vibeideModelService: IVibeideModelService,
 		@ILLMMessageService private readonly _llmMessageService: ILLMMessageService,
 		@IToolsService private readonly _toolsService: IToolsService,
@@ -6636,6 +6638,8 @@ Output ONLY the JSON, no other text. Start with { and end with }.`;
 						if (responseId) {
 							this._lastResponseIdOfConversation.set(promptCacheKeyOf(threadId, 'agent'), responseId);
 						}
+						// Каждый ответ относим к «после подгрузки отложенного инструмента» или к обычным — так сравнивается частота промахов кеша
+						this._harnessMetrics.noteTurn(threadId, Boolean(cacheMiss));
 						if (cacheMiss) {
 							vibeLog.info('llmTurn', 'cache miss', { reason: cacheMiss.kind, missedInputTokens: cacheMiss.missedInputTokens ?? 0, cachedInputTokens: usage?.cachedInputTokens ?? 0 });
 						}

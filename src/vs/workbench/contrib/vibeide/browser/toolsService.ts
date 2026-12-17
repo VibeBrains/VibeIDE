@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 
-import { vibeLog } from '../common/vibeLog.js';
+import { IVibeHarnessMetricsService } from './vibeHarnessMetricsService.js';import { vibeLog } from '../common/vibeLog.js';
 import { CancellationToken, CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { URI } from '../../../../base/common/uri.js';
 import { Schemas } from '../../../../base/common/network.js';
@@ -323,6 +323,7 @@ export class ToolsService extends Disposable implements IToolsService {
 
 	constructor(
 		@IVibeTaskLedgerService private readonly _vibeTaskLedgerService: IVibeTaskLedgerService,
+		@IVibeHarnessMetricsService private readonly _harnessMetrics: IVibeHarnessMetricsService,
 		@IFileService private readonly fileService: IFileService,
 		@IWorkspaceContextService private readonly workspaceContextService: IWorkspaceContextService,
 		@ISearchService searchService: ISearchService,
@@ -3682,6 +3683,7 @@ export class ToolsService extends Disposable implements IToolsService {
 				// Момент, когда список инструментов в запросе меняется: следующая строка «cache miss» в журнале относится к ней
 				if (matches.length > 0) {
 					vibeLog.info('toolSearch', 'load', { names: matches.map(match => match.name) });
+					this._harnessMetrics.noteToolSearchLoad();
 				}
 				return { result: { loaded: matches.map(match => match.name), matches } };
 			},

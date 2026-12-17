@@ -14,7 +14,8 @@ import { IVibeDynamicProvidersService } from './vibeDynamicProvidersService.js';
 import { IVibeideSettingsService } from '../common/vibeideSettingsService.js';
 import { displayInfoOfProviderName, ProviderId } from '../common/vibeideSettingsTypes.js';
 import { SpendTotals } from '../common/spendLedger.js';
-import { IVibeImplicitFeedbackService } from './vibeImplicitFeedbackService.js';
+import { IVibeHarnessMetricsService } from './vibeHarnessMetricsService.js';
+import { cacheMissPenalty } from '../common/harnessMetrics.js';import { IVibeImplicitFeedbackService } from './vibeImplicitFeedbackService.js';
 import { implicitFeedbackLabel } from '../common/implicitFeedback.js';import { IVibeToolContextCostService } from './vibeToolContextCostService.js';
 
 export const IVibeProviderDashboardService = createDecorator<IVibeProviderDashboardService>('vibeProviderDashboardService');
@@ -55,6 +56,7 @@ class VibeProviderDashboardService extends Disposable implements IVibeProviderDa
 		@IVibeideSettingsService private readonly _settingsService: IVibeideSettingsService,
 		@IVibeToolContextCostService private readonly _toolCost: IVibeToolContextCostService,
 		@IVibeImplicitFeedbackService private readonly _feedback: IVibeImplicitFeedbackService,
+		@IVibeHarnessMetricsService private readonly _harnessMetrics: IVibeHarnessMetricsService,
 		@IVibeDynamicProvidersService private readonly _dynamicProviders: IVibeDynamicProvidersService,
 		@IVibeSubscriptionQuotaService private readonly _quota: IVibeSubscriptionQuotaService,
 	) {
@@ -83,6 +85,7 @@ class VibeProviderDashboardService extends Disposable implements IVibeProviderDa
 		lines.push(...this._spendSection());
 		lines.push('', ...this._contextTaxSection());
 		lines.push('', ...this._implicitFeedbackSection());
+		lines.push('', ...this._harnessMetricsSection());
 
 		lines.push(
 			'',
@@ -226,6 +229,22 @@ class VibeProviderDashboardService extends Disposable implements IVibeProviderDa
 		}
 
 		return lines;
+	}
+
+	/**
+	 * Числа, по которым решается, менять ли предел вывода и порог отложенной загрузки
+	 */
+	private _harnessMetricsSection(): string[] {
+		const m = this._harnessMetrics.totals();
+		const capped = m.cappedOutputs;
+		const penalty = cacheMissPenalty(m);
+		return [
+			'## Замеры харнеса',
+			'',
+			`- Вывод команд, обрезанный пределом: **${capped.count}**${capped.count > 0 ? `, в среднем до обрезки ${tokens(Math.round(capped.charsBeforeSum / capped.count))} токенов, максимум ${tokens(capped.charsBeforeMax)}` : ''}.`,
+			`- Подгрузок отложенных инструментов: **${m.toolSearchLoads}**; ответов модели после подгрузки: ${m.turnsAfterLoad.count}, промах кеша в ${m.turnsAfterLoad.cacheMiss}.`,
+			`- Промах кеша после подгрузки против обычного: ${penalty ? `**${penalty.afterLoad}% против ${penalty.baseline}%**` : 'пока мало ответов для сравнения (нужно по 10 и больше)'}.`,
+		];
 	}
 
 	/**
