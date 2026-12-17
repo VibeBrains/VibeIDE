@@ -22,7 +22,8 @@ import { registerSingleton, InstantiationType } from '../../../../platform/insta
 import { Registry } from '../../../../platform/registry/common/platform.js';
 import { IConfigurationRegistry, Extensions as ConfigurationExtensions } from '../../../../platform/configuration/common/configurationRegistry.js';
 import { localize } from '../../../../nls.js';
-import { StatusRowDescriptor, UnifiedStatusBarSnapshot, buildUnifiedStatusBarSnapshot } from './statusBarRowAggregator.js';
+import type { StatusRowDescriptor, UnifiedStatusBarSnapshot } from './statusBarRowAggregator.js';
+import { buildUnifiedStatusBarSnapshot } from './statusBarRowAggregator.js';
 
 Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).registerConfiguration({
 	id: 'vibeide',
@@ -35,7 +36,7 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 	},
 });
 
-export { StatusRowDescriptor, UnifiedStatusBarSnapshot };
+export type { StatusRowDescriptor, UnifiedStatusBarSnapshot };
 
 export interface IVibeUnifiedStatusBarService {
 	readonly _serviceBrand: undefined;
