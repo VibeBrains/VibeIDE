@@ -144,6 +144,7 @@
     "vibe:review": "node scripts/vibe.js review",
     "vibe:review:sarif": "node scripts/vibe.js review --output sarif",
     "vibe:audit": "node scripts/vibe.js audit",
+    "vibe:harness-audit": "node scripts/vibe-harness-audit.mjs",
     "vibe:bisect": "node scripts/vibe.js bisect",
     "vibe:run:dry": "node scripts/vibe.js run --dry-run",
     "vibe:run:auto": "node scripts/vibe.js run --auto",
