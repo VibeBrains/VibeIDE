@@ -5,7 +5,7 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { describeRequestSize, requestSizeBreakdown, requestSizeExceeded, utf8BytesOf } from '../../common/requestSizeGuard.js';
+import { describeRequestSize, parseRequestTooLarge, requestSizeBreakdown, requestSizeExceeded, requestTooLargeMessage, utf8BytesOf } from '../../common/requestSizeGuard.js';
 
 suite('requestSizeGuard', () => {
 
@@ -39,6 +39,13 @@ suite('requestSizeGuard', () => {
 		assert.match(text, /3 large attachment\(s\) take 36\.0 MB/);
 		const bare = describeRequestSize({ bytes: 1024 * 1024, blobs: { count: 0, bytes: 0 } }, 1024);
 		assert.ok(!bare.includes('attachment'));
+	});
+
+	test('requestTooLargeMessage разбирается обратно; чужое сообщение не читается как отказ', () => {
+		const message = requestTooLargeMessage({ bytes: 40 * 1024 * 1024, blobs: { count: 3, bytes: 36 * 1024 * 1024 } }, 32 * 1024 * 1024);
+		assert.deepStrictEqual(parseRequestTooLarge(message), { bytes: 40 * 1024 * 1024, limit: 32 * 1024 * 1024, blobs: { count: 3, bytes: 36 * 1024 * 1024 } });
+		assert.strictEqual(parseRequestTooLarge('context_length_exceeded'), undefined);
+		assert.strictEqual(parseRequestTooLarge(undefined), undefined);
 	});
 
 	test('requestSizeBreakdown: не-JSON тело даёт общий вес без вложений', () => {

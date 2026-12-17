@@ -44,7 +44,7 @@ import { ProviderRefusalDiagnostics, AnthropicReasoning, getErrorMessage, LLMCha
 import { isQuotaLow, pickRateLimitHeaders, ProviderQuotaSnapshot, tightestBucket } from '../common/providerQuota.js';
 import { IVibeSpendLedgerService } from './vibeSpendLedgerService.js';
 import { ImplicitFeedbackKind } from '../common/implicitFeedback.js';import { IVibeImplicitFeedbackService } from './vibeImplicitFeedbackService.js';
-import { IVibeHarnessMetricsService } from './vibeHarnessMetricsService.js';
+import { parseRequestTooLarge } from '../common/requestSizeGuard.js';import { IVibeHarnessMetricsService } from './vibeHarnessMetricsService.js';
 import { ModelHealthTracker, HEALTH_FAILURE_THRESHOLD, HEALTH_WINDOW_MS, classifyProviderError } from '../common/modelHealthTracker.js';
 import { translateProviderError } from '../common/providerErrorTranslator.js';
 import { decideLlmRetry, firstRetryAfterSeconds, formatWaitDuration, LlmErrorFacts, LlmRetryContext, MAX_RETRY_AFTER_WAIT_SECONDS, unavailabilityOf } from '../common/llmErrorRetry.js';
@@ -6869,7 +6869,25 @@ Output ONLY the JSON, no other text. Start with { and end with }.`;
 						// the next attempt will overflow again until the user actually
 						// compacts the chat or switches model, so escalating right away is
 						// strictly better UX than N toasts in a row.
-						const overflowMatch = error?.message ? parseContextOverflowError(error.message) : null;
+						// Вес запроса больше предела из настройки — отказ до отправки. Отдельно от переполнения окна:
+						// сжимать историю здесь бессмысленно, дело во вложениях или в самом пределе
+						const tooLarge = error?.message ? parseRequestTooLarge(error.message) : undefined;
+						if (tooLarge) {
+							// До мегабайта — в килобайтах: предел в полтора килобайта не должен читаться как «0.0 МБ»
+							const mb = (n: number): string => n < 1024 * 1024 ? `${Math.round(n / 1024)} КБ` : `${(n / 1024 / 1024).toFixed(1)} МБ`;
+							const attachments = tooLarge.blobs.count > 0
+								? localize('vibeide.chatThread.requestTooLarge.blobs', ' Из них {0} крупных вложений занимают {1}.', tooLarge.blobs.count, mb(tooLarge.blobs.bytes))
+								: '';
+							effectiveError = {
+								message: localize(
+									'vibeide.chatThread.requestTooLarge',
+									'Запрос весит {0} — больше предела {1} из настройки `vibeide.agent.maxRequestBytes`, поэтому не отправлен.{2} Уберите часть вложений или поднимите предел.',
+									mb(tooLarge.bytes), mb(tooLarge.limit), attachments,
+								),
+								fullError: error?.fullError ?? null,
+							};
+						}
+						const overflowMatch = !tooLarge && error?.message ? parseContextOverflowError(error.message) : null;
 						if (overflowMatch) {
 							const { providerName: overflowProvider, modelName: overflowModel } = overflowMatch;
 							this._modelHealthTracker.recordFailure(overflowProvider, overflowModel, 'context-overflow');
@@ -6899,7 +6917,7 @@ Output ONLY the JSON, no other text. Start with { and end with }.`;
 						const isBodyQuota = bodyRefusalKind === 'quota';
 						const providerNameForError = modelSelection?.providerName ?? '—';
 
-						const emptyMatch = !overflowMatch && error?.message ? parseEmptyResponseError(error.message) : null;
+						const emptyMatch = !overflowMatch && !tooLarge && error?.message ? parseEmptyResponseError(error.message) : null;
 						let emptyBreakerTripped = false;
 						// A refusal the provider buried in the body is NOT the model falling silent:
 						// counting it toward the empty-response breaker would retire a perfectly

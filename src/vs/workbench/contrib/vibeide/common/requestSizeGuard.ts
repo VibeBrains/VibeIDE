@@ -69,6 +69,29 @@ export function requestSizeExceeded(body: string, maxBytes: number | undefined):
 
 const megabytes = (bytes: number): string => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
+/** Начало сообщения о нашем собственном отказе: по нему чат отличает вес запроса от переполнения контекста */
+export const REQUEST_TOO_LARGE_PREFIX = 'VibeRequestTooLarge';
+
+export interface IRequestTooLarge {
+	readonly bytes: number;
+	readonly limit: number;
+	readonly blobs: { readonly count: number; readonly bytes: number };
+}
+
+/** Сообщение об отказе: разбираемая шапка с числами и затем читаемое пояснение */
+export function requestTooLargeMessage(breakdown: IRequestSizeBreakdown, limit: number): string {
+	return `${REQUEST_TOO_LARGE_PREFIX} bytes=${breakdown.bytes} limit=${limit} blobs=${breakdown.blobs.count} blobsBytes=${breakdown.blobs.bytes}: ${describeRequestSize(breakdown, limit)}`;
+}
+
+/** Прочитать наш отказ из сообщения об ошибке; `undefined` — ошибка другая */
+export function parseRequestTooLarge(message: string | null | undefined): IRequestTooLarge | undefined {
+	if (!message || !message.startsWith(REQUEST_TOO_LARGE_PREFIX)) { return undefined; }
+	const nums = (key: string): number => Number(new RegExp(`(?:^|\\s)${key}=(\\d+)`).exec(message)?.[1] ?? NaN);
+	const count = nums('blobs');
+	const value: IRequestTooLarge = { bytes: nums('bytes'), limit: nums('limit'), blobs: { count: Number.isNaN(count) ? 0 : count, bytes: nums('blobsBytes') } };
+	return Number.isFinite(value.bytes) && Number.isFinite(value.limit) ? value : undefined;
+}
+
 /** Текст отказа для ответа 413, который увидит вызывающий: размер, предел и доля вложений */
 export function describeRequestSize(breakdown: IRequestSizeBreakdown, maxBytes: number): string {
 	const blobs = breakdown.blobs.count > 0

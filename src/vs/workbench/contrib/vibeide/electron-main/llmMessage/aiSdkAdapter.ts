@@ -30,7 +30,7 @@ import type { JSONObject, JSONSchema7 } from '@ai-sdk/provider';
 import { createHash } from 'crypto';
 import { generateUuid } from '../../../../../base/common/uuid.js';
 import { availableTools, InternalToolInfo } from '../../common/prompt/prompts.js';
-import { describeRequestSize, requestSizeExceeded } from '../../common/requestSizeGuard.js';
+import { REQUEST_TOO_LARGE_PREFIX, requestSizeExceeded, requestTooLargeMessage } from '../../common/requestSizeGuard.js';
 import { toolSchemasChars, toolSchemasTokens } from '../../common/prompt/toolDeferral.js';
 import { toolInputSchema } from '../../common/toolInputSchema.js';
 import { TOOL_NAME_ALIASES, applyParamAliases } from '../../common/prompt/toolAliases.js';
@@ -495,7 +495,7 @@ const makeCustomFetch = (opts: {
 	// Ответ той же формы, что у провайдера, поэтому дальше он идёт общим путём 413.
 	const oversized = requestSizeExceeded(outgoing?.body as unknown as string, opts.maxRequestBytes);
 	if (oversized && opts.maxRequestBytes) {
-		const description = describeRequestSize(oversized, opts.maxRequestBytes);
+		const description = requestTooLargeMessage(oversized, opts.maxRequestBytes);
 		vibeLog.warn('aiSdkAdapter', `${opts.providerName}: ${description}`);
 		return new Response(JSON.stringify({ error: { message: description, type: 'request_too_large' } }), {
 			status: 413,
@@ -2430,6 +2430,10 @@ export const sendViaAISdk = async (params: SendChatParams_Internal): Promise<voi
 		if (connectionFailure) {
 			vibeLog.warn('aiSdkAdapter', `connection failure ${providerName}/${modelName}: ${connectionFailure}`);
 			onError({ message: `APIConnectionError: ${connectionFailure}`, fullError: error instanceof Error ? error : null, ...diag });
+		} else if (bodyErrMsg?.startsWith(REQUEST_TOO_LARGE_PREFIX)) {
+			// Our own refusal before the send: the model's window is not the problem, so the chat must not send
+			// the person to compact a history that fits
+			onError({ message: bodyErrMsg, fullError: error instanceof Error ? error : null, ...diag });
 		} else if (status === 413 || isContextOverflow(errMsg) || isContextOverflow(errBody)) {
 			onError({
 				message: buildContextOverflowError(providerName, modelName, errMsg.slice(0, 200)),
