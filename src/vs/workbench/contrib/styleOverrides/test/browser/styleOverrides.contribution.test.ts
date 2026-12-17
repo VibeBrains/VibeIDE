@@ -141,7 +141,9 @@ suite('StyleOverridesContribution', () => {
 			mainTabsEnabledAfterToggle: false,
 			auxiliaryEnabledAfterToggle: false,
 			auxiliaryTabsEnabledAfterToggle: false,
-			paneHeaderSizeAfterToggle: 22,
+			// Без экспериментальной темы VibeIDE держит свою высоту заголовка — 32, а не стандартные 22
+			// (docs/knowledge/ui/paneHeaderHeight.md): раскладка и vibeide.css должны видеть одну высоту
+			paneHeaderSizeAfterToggle: 32,
 			paneHeaderLineHeightAfterToggle: '22px',
 			paneHeaderInlineLineHeightAfterToggle: '',
 			layoutCountAfterToggle: 1,
