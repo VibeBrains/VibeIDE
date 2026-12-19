@@ -121,6 +121,8 @@ export interface AuditEvent {
 	// An `escalation` step of a pipeline not run because the gate accepted the result before it:
 	// without it a cascade's savings cannot be counted — accepted results show, expensive runs avoided do not.
 	| 'pipeline_escalation_skipped'
+	// Переход пайплайна сработал: откуда, куда, какое условие судья признал выполненным и какой раз
+	| 'pipeline_transition'
 	| 'project_command:start' | 'project_command:complete' | 'project_command:trust_granted' | 'project_command:trust_revoked'
 	// Agent tool access. Arguments and command bodies are never recorded — see `toolCallAudit.ts`.
 	| 'tool_call:start' | 'tool_call:done'

@@ -47,10 +47,12 @@ import {
 	composePipelineBrief,
 	composeReviewGoal,
 	composeReworkRequest,
+	composeTransitionGoal,
 	effectiveWriteScope,
 	parseModelRef,
 	parsePipelineFile,
 	parseReviewVerdict,
+	parseTransitionVerdicts,
 	pipelineStepLabel,
 	PipelineStepOutcome,
 	QA_DEFAULT_WRITE_PATHS,
@@ -59,6 +61,7 @@ import {
 	VibePipelineStep,
 } from '../common/pipeline/vibePipelineFile.js';
 import { applyWaveRules, pipelineGroups, StepGroup } from '../common/pipeline/pipelineWaves.js';
+import { allStepsDone, chooseTransition, PipelineFlow, skippedByTransitionOutcome, skippedStepIndices, TransitionChoice, transitionAllowedAfter } from '../common/pipeline/pipelineFlow.js';
 import { GatedOutcome, gateVerdictOf, GateVerdict, stepStart, verdictAfterGroup } from '../common/pipeline/pipelineGate.js';
 import { composeDiffBlock, receivesRunDiff, runDiffBudgetChars, wantsRunDiff } from '../common/pipeline/pipelineRunDiff.js';
 import { readRolesFile } from '../common/pipeline/vibeRolesFile.js';
@@ -398,6 +401,68 @@ export class VibePipelineService extends Disposable implements IVibePipelineServ
 		return { by: step.reviewWith!, verdict, notes: review.result.summary, sawWorkerSummary };
 	}
 
+	/**
+	 * Спросить судью переходов, какие условия шага выполнены.
+	 *
+	 * Судья — read-only роль `critic`; модель — как у роли `critic` в `roles` пайплайна, а без неё —
+	 * роль по умолчанию. Один вызов на визит шага с непустым `to`: вердикты по условиям в порядке
+	 * `to`, по строке на условие. Судья упал или ответил не успешно — переходов нет, идём линейно, в
+	 * лог пишется предупреждение: неудачный судья не должен ни вести прогон, ни ронять его.
+	 *
+	 * Судья видит итог шага, его файлы и дифф прогона с начала пайплайна: без git он видел бы файлы
+	 * такими, какие они сейчас, а не то, что изменил прогон.
+	 */
+	private async _judgeTransitions(ctx: PipelineRunContext, pipeline: VibePipeline, stepIndex: number, step: VibePipelineStep, outcome: PipelineStepOutcome, before: readonly PipelineStepOutcome[]): Promise<boolean[]> {
+		const conditions = (step.to ?? []).map(transition => transition.when);
+		if (conditions.length === 0) {
+			return [];
+		}
+		const runIds: string[] = [];
+		try {
+			const criticReference = pipeline.roles?.get('critic');
+			const critic = criticReference ? parseModelRef(this._modelRefOf(criticReference, `пайплайн «${pipeline.id}», роль critic`)) : undefined;
+			const budget = runDiffBudgetChars(step.maxTokens);
+			const diff = await this._runDiffOf(ctx, before, budget);
+			const judged = await this._spawnAndAwait(ctx, {
+				parentThreadId: ctx.parentThreadId,
+				type: 'critic',
+				goal: composeTransitionGoal(step, conditions, outcome, true),
+				...(outcome.artifacts.length > 0 ? { contextItems: [...outcome.artifacts] } : {}),
+				...(critic ? { modelSelection: { providerName: critic.providerName as ProviderId, modelName: critic.modelName } } : {}),
+				diff: composeDiffBlock('run', diff, budget),
+				pipelineStepLabel: pipelineStepLabel(stepIndex + 1, ctx.totalSteps, undefined, true),
+				launchSource: 'pipeline',
+			}, runIds);
+			if (judged.result.status !== 'success') {
+				vibeLog.warn('Pipeline', `шаг ${step.role}: судья переходов ${judged.result.status} — переходов нет, идём линейно`);
+				return conditions.map(() => false);
+			}
+			const verdicts = parseTransitionVerdicts(judged.result.summary, conditions.length);
+			vibeLog.info('Pipeline', `шаг ${step.role}: условия перехода — ${verdicts.map((yes, index) => `${index + 1}: ${yes ? 'да' : 'нет'}`).join(', ')}`);
+			return verdicts;
+		} catch (err) {
+			vibeLog.warn('Pipeline', `шаг ${step.role}: судья переходов не ответил (${err instanceof Error ? err.message : String(err)}) — переходов нет, идём линейно`);
+			return conditions.map(() => false);
+		} finally {
+			for (const runId of runIds) {
+				this._subagents.disposeSubagent(runId);
+			}
+		}
+	}
+
+	/** Событие сработавшего перехода: в лог и в аудит — откуда, куда, условие и какой раз. */
+	private _recordTransition(ctx: PipelineRunContext, choice: TransitionChoice): void {
+		vibeLog.info('Pipeline', `${ctx.pipelineId}: переход шага ${choice.from} → шага ${choice.to} (условие «${choice.when}», срабатывание ${choice.ordinal} из ${choice.max})`);
+		void this._audit.append({
+			ts: Date.now(),
+			actor: 'system',
+			actorId: ctx.runId,
+			action: 'pipeline_transition',
+			ok: true,
+			meta: { event: 'pipelineTransition', pipeline: ctx.pipelineId, from: choice.from, to: choice.to, when: choice.when, ordinal: choice.ordinal },
+		});
+	}
+
 	async run(pipelineId: string, parentThreadId: string, token?: CancellationToken, resume?: { readonly runId: string }): Promise<PipelineRunResult> {
 		// Read once for the whole run: the wave check admitted overlapping writers on it, and every writer of a wave is
 		// then isolated explicitly — turning the setting off mid-run must not send them into the shared folder
@@ -421,7 +486,9 @@ export class VibePipelineService extends Disposable implements IVibePipelineServ
 		await this._recordBrief(runId, brief);
 		// The point every judge's diff is measured from, pinned before the first step touches anything.
 		// Only when a judge comes after the first group — a pipeline nobody judges leaves no refs behind.
-		const judged = groups.slice(1).some(group => pipeline.steps.slice(group.start, group.end + 1).some(wantsRunDiff));
+		// A transition judge reads the run's diff too, and a transition may come after the first step.
+		const judged = pipeline.steps.some(step => step.to !== undefined && step.to.length > 0)
+			|| groups.slice(1).some(group => pipeline.steps.slice(group.start, group.end + 1).some(wantsRunDiff));
 		const baseline = judged ? await this._runDiff.pin(runId, 'base') : undefined;
 
 		// Continuing an interrupted run: its finished steps are taken as they ended, the rest run. Checked again here —
@@ -436,12 +503,25 @@ export class VibePipelineService extends Disposable implements IVibePipelineServ
 		}
 
 		const outcomes: PipelineStepOutcome[] = [];
+		const flow = new PipelineFlow(pipeline.steps.length);
+		// Номер шага → номер его группы: переход ведёт к шагу, а цикл идёт по группам
+		const groupOfStep: number[] = new Array<number>(pipeline.steps.length).fill(0);
+		groups.forEach((group, groupIndex) => {
+			for (let index = group.start; index <= group.end; index++) {
+				groupOfStep[index] = groupIndex;
+			}
+		});
+		// Взятые из прерванного прогона шаги: повторное посещение после перехода выполняет шаг заново
+		const takenOver = new Set<number>();
 		const startedAt = Date.now();
 		const journal = (status: PipelineRunRecord['status'], finishedAt?: number): Promise<void> => this._recordRun({
 			runId, pipelineId, shape: pipelineShapeOf(pipeline), totalSteps: pipeline.steps.length, status, epoch: this._epoch,
 			startedAt, heartbeatAt: Date.now(), ...(finishedAt ? { finishedAt } : {}),
 			// What an interruption of THIS run leaves to continue from: every step that finished, those taken over included
 			outcomes: [...outcomes, ...[...finished.values()].filter(saved => !outcomes.some(o => o.step === saved.step))].sort((a, b) => a.step - b.step),
+			// Прогон, где сработал переход или шаг посещён дважды, не продолжают — журнал говорит об этом явно;
+			// у линейного прогона этих полей нет, и его запись прежняя, байт в байт
+			...(flow.transitionsFired > 0 || flow.hasRevisits ? { transitions: flow.transitionsFired, visits: flow.visitCounts() } : {}),
 		});
 		await journal('running');
 		const heartbeat = new IntervalTimer();
@@ -476,12 +556,46 @@ export class VibePipelineService extends Disposable implements IVibePipelineServ
 		// What the gate said about the last group — the word an `escalation` step runs or is skipped on.
 		let verdict: GateVerdict;
 		try {
-			for (const group of groups) {
+			let groupIndex = 0;
+			while (groupIndex < groups.length) {
 				if (cancellation.token.isCancellationRequested) { break; }
-				const members = await this._runGroup(ctx, pipeline, group, [...outcomes], finished, verdict);
+				const group = groups[groupIndex];
+				for (let index = group.start; index <= group.end; index++) {
+					flow.visit(index);
+				}
+				dropTransitionPlaceholders(outcomes, group);
+				const members = await this._runGroup(ctx, pipeline, group, [...outcomes], finished, verdict, takenOver);
 				outcomes.push(...members.map(member => member.outcome));
 				verdict = verdictAfterGroup(verdict, members);
 				await journal('running');
+				const step = group.start === group.end ? pipeline.steps[group.start] : undefined;
+				const only = group.start === group.end ? members[0] : undefined;
+				// Переходы проверяются только после успешного шага (в том числе пропущенного гейтом каскада);
+				// провал, остановка и отмена оставляют хвост линейным, как раньше
+				if (step?.to && step.to.length > 0 && only && transitionAllowedAfter(only.outcome) && !cancellation.token.isCancellationRequested) {
+					const verdicts = await this._judgeTransitions(ctx, pipeline, group.start, step, only.outcome, [...outcomes]);
+					const choice = chooseTransition(step, group.start, verdicts, flow);
+					if (choice) {
+						flow.fire(choice.fromIndex, choice.transitionIndex);
+						this._recordTransition(ctx, choice);
+						if (choice.toIndex > group.start) {
+							for (const skippedIndex of skippedStepIndices(group.start, choice.toIndex, pipeline.steps.length)) {
+								if (outcomes.some(outcome => outcome.step === skippedIndex + 1)) {
+									continue;
+								}
+								const skippedStep = pipeline.steps[skippedIndex];
+								this._onProgress.fire({ pipelineId, stepIndex: skippedIndex, totalSteps: pipeline.steps.length, role: skippedStep.role, state: 'skipped' });
+								outcomes.push(skippedByTransitionOutcome(skippedStep, skippedIndex, choice.from, choice.to));
+							}
+							await journal('running');
+						}
+						// Вердикт гейта принадлежит шагу, который его породил: переход не на соседний шаг его не несёт
+						verdict = choice.toIndex === group.end + 1 ? verdict : undefined;
+						groupIndex = groupOfStep[choice.toIndex];
+						continue;
+					}
+				}
+				groupIndex++;
 			}
 		} finally {
 			stopped = cancellation.token.isCancellationRequested;
@@ -492,13 +606,13 @@ export class VibePipelineService extends Disposable implements IVibePipelineServ
 				await this._runDiff.release(runId);
 			}
 		}
-		const everyStepSucceeded = outcomes.length === pipeline.steps.length && outcomes.every(stepCountsAsDone);
+		const everyStepSucceeded = allStepsDone(outcomes, pipeline.steps.length);
 		await journal(stopped ? 'stopped' : everyStepSucceeded ? 'completed' : 'failed', Date.now());
 
 		return {
 			pipelineId,
 			outcomes,
-			completed: outcomes.length > 0 && outcomes.every(stepCountsAsDone),
+			completed: allStepsDone(outcomes, pipeline.steps.length),
 		};
 	}
 
@@ -507,7 +621,7 @@ export class VibePipelineService extends Disposable implements IVibePipelineServ
 	 * known before the wave — and are recorded in file order, whichever finishes first.
 	 * `verdict` is the gate's word on the group before, which an `escalation` step runs or is skipped on.
 	 */
-	private async _runGroup(ctx: PipelineRunContext, pipeline: VibePipeline, group: StepGroup, before: readonly PipelineStepOutcome[], finished: ReadonlyMap<number, PipelineStepOutcome>, verdict: GateVerdict): Promise<GatedOutcome[]> {
+	private async _runGroup(ctx: PipelineRunContext, pipeline: VibePipeline, group: StepGroup, before: readonly PipelineStepOutcome[], finished: ReadonlyMap<number, PipelineStepOutcome>, verdict: GateVerdict, takenOver: Set<number>): Promise<GatedOutcome[]> {
 		const members: { readonly index: number; readonly step: VibePipelineStep }[] = [];
 		for (let index = group.start; index <= group.end; index++) {
 			members.push({ index, step: pipeline.steps[index] });
@@ -515,8 +629,9 @@ export class VibePipelineService extends Disposable implements IVibePipelineServ
 		const results: GatedOutcome[] = new Array(members.length);
 		const runnable: number[] = [];
 		members.forEach((member, k) => {
-			const done = finished.get(member.index);
+			const done = takenOver.has(member.index) ? undefined : finished.get(member.index);
 			if (done) {
+				takenOver.add(member.index);
 				// Finished in the interrupted run this one continues: taken as it ended, not run again — a wave runs only
 				// its unfinished members, as in VibeIDEA
 				vibeLog.info('Pipeline', `${ctx.pipelineId}: шаг ${member.index + 1} (${member.step.role}) уже сделан в прерванном прогоне — пропущен`);
@@ -862,6 +977,19 @@ export class VibePipelineService extends Disposable implements IVibePipelineServ
 /** The branch an isolated run left its work on, when that branch was not merged into the folder. */
 function unmergedBranchOf(result: SubagentResult): string[] {
 	return result.worktree && !result.worktree.merged ? [result.worktree.branch] : [];
+}
+
+/**
+ * Перед визитом группы убрать прежние заглушки «пропущен переходом» для её шагов: шаг, до которого
+ * всё-таки дошли (петля назад и снова вперёд), получает настоящий итог, а не старую пометку.
+ */
+function dropTransitionPlaceholders(outcomes: PipelineStepOutcome[], group: StepGroup): void {
+	for (let index = outcomes.length - 1; index >= 0; index--) {
+		const outcome = outcomes[index];
+		if (outcome.skippedByTransition && outcome.step - 1 >= group.start && outcome.step - 1 <= group.end) {
+			outcomes.splice(index, 1);
+		}
+	}
 }
 
 registerSingleton(IVibePipelineService, VibePipelineService, InstantiationType.Delayed);

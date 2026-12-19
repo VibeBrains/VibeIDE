@@ -170,4 +170,47 @@ suite('pipelineWaves', () => {
 			],
 		});
 	});
+
+	test('шаг волны с to и переход в шаг волны — отказ, одинокая метка и пустой to — нет', () => {
+		// Предупреждение волны «ревьюер рядом с автором» — прежнее, оно не о переходах
+		const REVIEW_WARNING = 'волна «review»: «code-reviewer» идёт одновременно с «coder» и увидит его работу недоделанной — ревью лучше ставить следующей волной';
+		const waveStep = checkWaves([
+			step('code-reviewer', 'review', undefined, { to: [{ step: 2, when: 'есть замечания' }] }),
+			step('coder', 'review'),
+		], rules);
+		const intoWave = checkWaves([
+			step('planner', undefined, undefined, { to: [{ step: 3, when: 'нужно ревью' }] }),
+			step('backend-dev', 'build', ['server/**']),
+			step('frontend-dev', 'build', ['web/**']),
+		], rules);
+		const alone = checkWaves([
+			step('planner', 'solo', undefined, { to: [{ step: 2, when: 'дальше' }] }),
+			step('coder'),
+		], rules);
+		const empty = checkWaves([
+			step('code-reviewer', 'review', undefined, { to: [] }),
+			step('coder', 'review'),
+		], rules);
+		assert.deepStrictEqual({ waveStep, intoWave, alone, empty }, {
+			waveStep: {
+				problems: ['волна «review»: шаг «code-reviewer» с to — переход с шага волны запрещён: шаги волны стартуют разом и заканчиваются вместе'],
+				warnings: [REVIEW_WARNING],
+			},
+			intoWave: {
+				problems: ['волна «build»: переход шага «planner» ведёт в шаг волны — цель внутри волны запрещена'],
+				warnings: [],
+			},
+			alone: { problems: [], warnings: ['волна «solo» из одного шага — он идёт как обычный'] },
+			empty: { problems: [], warnings: [REVIEW_WARNING] },
+		});
+	});
+
+	test('переход в шаг с одинокой меткой волны разрешён, а в обычный шаг после волны — тоже', () => {
+		const check = checkWaves([
+			step('planner', undefined, undefined, { to: [{ step: 3, when: 'после ревью' }] }),
+			step('critic', 'solo'),
+			step('coder'),
+		], rules);
+		assert.deepStrictEqual(check, { problems: [], warnings: ['волна «solo» из одного шага — он идёт как обычный'] });
+	});
 });

@@ -30,6 +30,13 @@ export interface PipelineRunRecord {
 	readonly finishedAt?: number;
 	/** What the steps that ran reported, in file order — the finished ones are what a resumed run is given */
 	readonly outcomes: readonly PipelineStepOutcome[];
+	/**
+	 * Сколько переходов сработало за прогон
+	 * Поле есть только у прогонов с переходами: у линейного прогона запись прежняя, байт в байт
+	 */
+	readonly transitions?: number;
+	/** Сколько раз посещён каждый шаг, по порядку с 1 — есть только у прогонов с переходами */
+	readonly visits?: readonly number[];
 }
 
 /** An interrupted run a person may continue */
@@ -65,7 +72,34 @@ function isRecord(value: unknown): value is PipelineRunRecord {
 	return typeof r.runId === 'string' && typeof r.pipelineId === 'string' && typeof r.shape === 'string'
 		&& typeof r.totalSteps === 'number' && typeof r.epoch === 'string' && typeof r.startedAt === 'number'
 		&& typeof r.heartbeatAt === 'number' && Array.isArray(r.outcomes)
+		&& (r.transitions === undefined || typeof r.transitions === 'number')
+		&& (r.visits === undefined || (Array.isArray(r.visits) && r.visits.every(count => typeof count === 'number')))
 		&& (r.status === 'running' || r.status === 'completed' || r.status === 'failed' || r.status === 'stopped');
+}
+
+/**
+ * Был ли в прогоне переход или шаг, посещённый больше одного раза
+ *
+ * Такой прогон продолжают только заново: линейное продолжение с готовых шагов ничего не знает о
+ * том, где переход застал выполнение и сколько раз шаг уже проходили. Старые записи без новых
+ * полей читаются по-прежнему — у них переходов не было.
+ */
+export function runHadTransitions(record: Pick<PipelineRunRecord, 'transitions' | 'visits' | 'outcomes'>): boolean {
+	if (typeof record.transitions === 'number' && record.transitions > 0) {
+		return true;
+	}
+	if (Array.isArray(record.visits) && record.visits.some(count => count > 1)) {
+		return true;
+	}
+	// Повтор номера шага в итогах — тоже след перехода: линейный прогон каждый шаг пишет один раз
+	const seen = new Set<number>();
+	for (const outcome of record.outcomes) {
+		if (seen.has(outcome.step)) {
+			return true;
+		}
+		seen.add(outcome.step);
+	}
+	return false;
 }
 
 /** The runs in the journal, the last line of each run winning; a broken line is skipped, not fatal */
@@ -95,6 +129,10 @@ export function parsePipelineRunJournal(text: string): PipelineRunRecord[] {
 export function resumableRunOf(records: readonly PipelineRunRecord[], pipeline: Pick<VibePipeline, 'id' | 'steps'>, currentEpoch: string, now: number, staleAfterMs: number): ResumableRun | undefined {
 	const latest = records.filter(r => r.pipelineId === pipeline.id).sort((a, b) => b.startedAt - a.startedAt)[0];
 	if (!latest || latest.shape !== pipelineShapeOf(pipeline) || latest.totalSteps !== pipeline.steps.length) {
+		return undefined;
+	}
+	// Прогон, где сработал переход или шаг прошли дважды, не продолжают с середины: предлагается запуск заново
+	if (runHadTransitions(latest)) {
 		return undefined;
 	}
 	const orphaned = latest.status === 'running' && latest.epoch !== currentEpoch && now - latest.heartbeatAt > staleAfterMs;

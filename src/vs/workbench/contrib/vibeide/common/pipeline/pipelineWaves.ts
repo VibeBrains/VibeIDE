@@ -18,6 +18,8 @@ import { effectiveWriteScope, ParsedPipelineFile, VibePipeline, VibePipelineStep
  *   nothing in each other and start whole — one member spared by the gate would leave half a wave;
  * - `offPeak` holds a step until its model's price drops, which would start the wave's steps at
  *   different times;
+ * - `to` cannot leave a wave step and cannot point inside a wave: a wave has no single finish to
+ *   move from and no single visit to arrive at (a lone label runs as an ordinary step);
  * - two steps that write must write to provably separate places: each write is checked against its own
  *   step's boundary only, and two steps allowed the same file would race for it.
  *
@@ -130,6 +132,28 @@ export function checkWaves(steps: readonly VibePipelineStep[], rules: WaveRules)
 		const judge = members.find(step => !rules.roleMayWrite(step.role));
 		if (judge && writers.length > 0) {
 			warnings.push(`волна «${label}»: «${judge.role}» идёт одновременно с «${writers[0].role}» и увидит его работу недоделанной — ревью лучше ставить следующей волной`);
+		}
+	}
+	// Transitions are a matter of the whole file, not of one run: a step of a wave has no single finish
+	// to move from, and a target inside a wave has no single visit to arrive at. A lone wave label runs
+	// as an ordinary step and is no wave here — same as for escalation and offPeak above.
+	const waveRuns = labelledRuns(steps).filter(run => run.label !== undefined && run.end > run.start);
+	for (let index = 0; index < steps.length; index++) {
+		const step = steps[index];
+		if (!step.to || step.to.length === 0) {
+			continue;
+		}
+		const own = waveRuns.find(run => index >= run.start && index <= run.end);
+		if (own) {
+			problems.push(`волна «${own.label}»: шаг «${step.role}» с to — переход с шага волны запрещён: шаги волны стартуют разом и заканчиваются вместе`);
+		}
+		// Шаг самой волны уже назван проблемой выше — цель его перехода не проверяется вторым разом
+		for (const transition of own ? [] : step.to) {
+			const target = transition.step - 1;
+			const targetRun = waveRuns.find(run => target >= run.start && target <= run.end);
+			if (targetRun) {
+				problems.push(`волна «${targetRun.label}»: переход шага «${step.role}» ведёт в шаг волны — цель внутри волны запрещена`);
+			}
 		}
 	}
 	return { problems, warnings };

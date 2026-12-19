@@ -5,7 +5,7 @@
 
 import * as assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { compactPipelineRunJournal, parsePipelineRunJournal, pipelineShapeOf, PipelineRunRecord, resumableRunOf, serializePipelineRun } from '../../common/pipeline/pipelineRunJournal.js';
+import { compactPipelineRunJournal, parsePipelineRunJournal, pipelineShapeOf, PipelineRunRecord, resumableRunOf, runHadTransitions, serializePipelineRun } from '../../common/pipeline/pipelineRunJournal.js';
 import { PipelineStepOutcome, VibePipeline } from '../../common/pipeline/vibePipelineFile.js';
 
 /** An interrupted pipeline run continues from its unfinished steps — the numbers AND the outcomes of the finished ones are kept */
@@ -61,5 +61,55 @@ suite('pipeline run journal', () => {
 		const day = 24 * 60 * 60 * 1000;
 		const records = [run({ runId: 'old', startedAt: now - 40 * day }), run({ runId: 'live', startedAt: now - 40 * day, status: 'running' }), run({ runId: 'a', startedAt: now - day }), run({ runId: 'b', startedAt: now })];
 		assert.deepStrictEqual(compactPipelineRunJournal(records, now, 1, 30).map(r => r.runId), ['live', 'b']);
+	});
+
+	test('прогон с переходом, повторным посещением или повтором шага в итогах помечен как непродолжаемый', () => {
+		assert.deepStrictEqual({
+			linear: runHadTransitions(run({})),
+			fired: runHadTransitions(run({ transitions: 1 })),
+			noFired: runHadTransitions(run({ transitions: 0 })),
+			revisit: runHadTransitions(run({ visits: [1, 2, 1, 1, 1] })),
+			singleVisits: runHadTransitions(run({ visits: [1, 1, 1, 1, 1] })),
+			duplicateOutcome: runHadTransitions(run({ outcomes: [outcome(1), outcome(1), outcome(3, 'stopped'), outcome(4)] })),
+		}, {
+			linear: false,
+			fired: true,
+			noFired: false,
+			revisit: true,
+			singleVisits: false,
+			duplicateOutcome: true,
+		});
+	});
+
+	test('прерванный прогон с переходом не продолжают с середины, линейный — продолжают как раньше', () => {
+		const cases: Array<[string, Partial<PipelineRunRecord>]> = [
+			['сработал переход', { transitions: 1, visits: [1, 1, 1, 1, 1] }],
+			['шаг посещён дважды', { visits: [2, 1, 1, 1, 1] }],
+			['шаг повторён в итогах', { outcomes: [outcome(1), outcome(1), outcome(3, 'stopped'), outcome(4)] }],
+		];
+		const refused = cases.map(([name, extra]) => [name, resumableRunOf([run({ status: 'failed', ...extra })], pipeline, 'now', now, stale)?.reason ?? null]);
+		const linear = resumableRunOf([run({ status: 'failed' })], pipeline, 'now', now, stale);
+		assert.deepStrictEqual({ refused, linear: linear && { from: linear.fromStep, reason: linear.reason } }, {
+			refused: [['сработал переход', null], ['шаг посещён дважды', null], ['шаг повторён в итогах', null]],
+			linear: { from: 2, reason: 'failed' },
+		});
+	});
+
+	test('линейная запись журнала сериализуется прежними полями, а запись с переходами их сохраняет', () => {
+		const linear = run({});
+		const line = serializePipelineRun(linear);
+		const transited = run({ transitions: 2, visits: [2, 2, 1, 1, 1] });
+		const reparsed = parsePipelineRunJournal(serializePipelineRun(transited));
+		assert.deepStrictEqual({
+			hasTransitions: line.includes('"transitions"'),
+			hasVisits: line.includes('"visits"'),
+			parsedLinear: parsePipelineRunJournal(line),
+			transited: reparsed.length === 1 ? { transitions: reparsed[0].transitions, visits: reparsed[0].visits } : null,
+		}, {
+			hasTransitions: false,
+			hasVisits: false,
+			parsedLinear: [linear],
+			transited: { transitions: 2, visits: [2, 2, 1, 1, 1] },
+		});
 	});
 });
