@@ -119,3 +119,19 @@ all ⊃ eol ⊇ indentation ⊃ copyright ⊃ typescript
 - «Проверил прямым запуском» как доказательство для хука.
 
 **Связано:** [../vibeDotfolder/sharedSeedContract.md](../vibeDotfolder/sharedSeedContract.md), [gitFlow.md](gitFlow.md).
+
+---
+
+## [инцидент] 2026-12-21 — коммит из одних удалений падал, и почему `.mjs`-скрипт не проходил хук
+
+**Контекст:** `scripts/vibe-harness-audit.mjs` был закоммичен 17.12 с обходом хука и не попал в `.eslint-allowed-javascript-files`. Любая следующая правка файла падала на «New JavaScript files are not allowed». Скрипт переведён на `.mts` (проверка в хуке смотрит только на `.js`/`.cjs`/`.mjs`), после чего осталось закоммитить удаление старого файла — и удаление тоже падало, уже с «No staged files found».
+
+**Суть:**
+- Первое падение — правило `checkNoNewJavaScriptFiles` в `build/hygiene.ts`: каждый отслеживаемый `.js`/`.cjs`/`.mjs` обязан быть в закрытом списке. Обход хука при коммите скрипта только отложил ошибку до следующей правки. Лечение — писать скрипт на TypeScript, а не вносить файл в список.
+- Второе падение — та же `build/hygiene.ts`: в режиме хука (без аргументов) она собирает индекс через `git diff --cached --name-only --diff-filter=d`, выкидывает удаления и при пустом списке выходила с кодом 1. Коммит из одних удалений не мог пройти ни при каком содержимом. Исправлено (`4cc507385fe`): пустой список — сообщение «нечего проверять» и успех.
+- `lint-staged` здесь ни при чём: на индексе из одних удалений он выходит с нулём и с `--allow-empty`, и без (проверено на 16.4.0).
+
+**Применение:**
+- Новый скрипт — на `.ts`/`.mts`. `scripts/tsconfig.json` проверяет только `*.ts` под CommonJS; `.mts` проверять отдельно: `npx tsgo --noEmit --strict --module nodenext --moduleResolution nodenext --target es2022 --skipLibCheck --types node scripts/<имя>.mts`.
+- Глоб `vibe-no-raw-nul` в `lint-staged` перечисляет `ts,tsx,md,json,mjs,cjs,js` — `.mts` под него не попадает (найдено 21.12, не исправлено).
+- Диагноз по сообщению хука — искать строку в источнике (`grep -rn "No staged files found" build scripts`), а не по памяти о том, какой шаг обычно падает: первая версия («виноват lint-staged, поможет `--allow-empty`») была опровергнута одним прогоном.
