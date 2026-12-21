@@ -391,8 +391,9 @@ if (import.meta.main) {
 							process.exit(1);
 						});
 				} else {
-					console.error('No staged files found. Pass file paths to check unstaged files.');
-					process.exit(1);
+					// Deletions only: there is nothing to read and so nothing that can fail. Failing here
+					// blocked every commit made of removals — the file was gone, the hook had no verdict.
+					console.log('Hygiene: no staged files to check (deletions only) — skipping.');
 				}
 			}
 		);
