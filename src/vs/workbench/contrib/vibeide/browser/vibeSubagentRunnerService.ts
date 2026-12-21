@@ -33,6 +33,7 @@ import { prepareToolOutput } from '../common/untrustedToolOutputGuard.js';
 import { IVibeSubagentRunner, SubagentRunRequest, SubagentRunOutcome } from '../common/vibeSubagentRunner.js';
 import { IVibeSubagentRegistryService } from '../common/vibeSubagentRegistryService.js';
 import { IVibeSpendLedgerService } from './vibeSpendLedgerService.js';
+import { IVibeProblemReportsService } from './vibeProblemReportsService.js';
 import { commandEscapesScope, describeCommandEscape } from '../common/commandEscapesScope.js';
 import { commandPathsOutsideScope, describeOutsidePaths } from '../common/commandPathsOutsideScope.js';
 import { decideToolApproval, isAutonomousPermissionMode, toolCallFactsOf } from '../common/chatPermissionMode.js';
@@ -124,6 +125,7 @@ class VibeSubagentRunnerService extends Disposable implements IVibeSubagentRunne
 		@IVibeSubagentRegistryService private readonly _registry: IVibeSubagentRegistryService,
 		@IWorkspaceContextService private readonly _workspaceContextService: IWorkspaceContextService,
 		@IVibeSpendLedgerService private readonly _spendLedger: IVibeSpendLedgerService,
+		@IVibeProblemReportsService private readonly _problemReports: IVibeProblemReportsService,
 		@IVibeAgentRunLedgerService private readonly _runLedger: IVibeAgentRunLedgerService,
 		@IFileService private readonly _fileService: IFileService,
 		@IVibePromptGuardService private readonly _promptGuard: IVibePromptGuardService,
@@ -214,7 +216,7 @@ class VibeSubagentRunnerService extends Disposable implements IVibeSubagentRunne
 		const maxTokensEst = usdQuota !== undefined ? Math.min(req.maxTokensEst, usdQuota) : req.maxTokensEst;
 		// Mutable: in autonomous modes the resource limits are SOFT — they auto-extend instead of stopping
 		// the role (see the reset block in the loop). cancelled/denied-actions stay hard.
-		let limits = { maxSteps: req.maxSteps, maxTokensEst, deadlineAtMs, maxDeniedActions: SUBAGENT_MAX_DENIED_ACTIONS };
+		let limits = { maxSteps: req.maxSteps, maxTokensEst, deadlineAtMs, maxDeniedActions: SUBAGENT_MAX_DENIED_ACTIONS, startedAtMs: Date.now() };
 
 		// A continuation adds one user message to the conversation it continues: the framing, the
 		// context items and the images are already in that conversation, and repeating them would
@@ -377,6 +379,8 @@ class VibeSubagentRunnerService extends Disposable implements IVibeSubagentRunne
 				if (toolCall && problem) {
 					const done = String(toolCall.rawParams['summary'] ?? '').trim();
 					const problemSummary = `Задача не выполнена: ${problem}${done ? `\nСделано до остановки: ${done}` : ''}`;
+					// Отчёт — улика на дефект харнеса: он должен пережить окно и попасть в сводки, а не остаться в журнале активности
+					this._problemReports.note(preset.displayName, problem, stepsDone);
 					this._activityLog.logError(`Subagent ${req.subagentId}: проблема с задачей или окружением за ${stepsDone} шаг(ов), ~${tokensUsedEst} ток. (оценка): ${problem}`);
 					history.push({ role: 'assistant', displayContent: hop.fullText || problemSummary, reasoning: '', anthropicReasoning: null });
 					return this._outcome(req, 'stopped', problemSummary, artifacts, tokensUsedEst, true, stopReasonToRussian('problem-reported'), touchedPaths, history, { stopCode: 'problem-reported', model: modelSelection, promptTokens: promptTokensUsed, completionTokens: completionTokensUsed, cachedTokens: cachedTokensUsed });

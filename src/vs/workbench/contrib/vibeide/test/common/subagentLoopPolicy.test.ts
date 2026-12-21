@@ -106,6 +106,10 @@ suite('subagentLoopPolicy — headless tool-loop decisions (Phase 3b)', () => {
 				subagentBudgetNote({ stepsDone: 2, tokensUsedEst: 78_000, nowMs: 15_000 }, { ...LIMITS, maxSteps: 20, maxTokensEst: 100_000, deadlineAtMs: 0 }),
 				// under a minute left
 				subagentBudgetNote({ stepsDone: 2, tokensUsedEst: 30_000, nowMs: 50_000 }, { ...LIMITS, maxSteps: 20, maxTokensEst: 100_000, deadlineAtMs: 80_000 }),
+				// 7 minutes in, 5 left: the role sees both, and can judge its own pace
+				subagentBudgetNote({ stepsDone: 2, tokensUsedEst: 30_000, nowMs: 450_000 }, { ...LIMITS, maxSteps: 20, maxTokensEst: 100_000, deadlineAtMs: 750_000, startedAtMs: 30_000 }),
+				// no wall-clock limit, but the start is known: elapsed time alone still helps
+				subagentBudgetNote({ stepsDone: 2, tokensUsedEst: 30_000, nowMs: 130_000 }, { ...LIMITS, maxSteps: 20, maxTokensEst: 100_000, deadlineAtMs: 0, startedAtMs: 30_000 }),
 			],
 			[
 				'[Бюджет VibeIDE на этот прогон: шаг 3 из 20, токенов ~30K из 100K (оценка), времени осталось ~5 мин. Роль будет остановлена, когда какой-то из лимитов исчерпается; частичный результат сохраняется.]',
@@ -113,6 +117,8 @@ suite('subagentLoopPolicy — headless tool-loop decisions (Phase 3b)', () => {
 				'[Бюджет VibeIDE на этот прогон: шаг 20 из 20, токенов ~30K из 100K (оценка). Роль будет остановлена, когда какой-то из лимитов исчерпается; частичный результат сохраняется.] Почти исчерпан лимит шагов: не начинай новую работу — зафиксируй, что сделано и что осталось, и заверши ход инструментом vibe_complete.',
 				'[Бюджет VibeIDE на этот прогон: шаг 3 из 20, токенов ~78K из 100K (оценка). Роль будет остановлена, когда какой-то из лимитов исчерпается; частичный результат сохраняется.] Почти исчерпан лимит токенов: не начинай новую работу — зафиксируй, что сделано и что осталось, и заверши ход инструментом vibe_complete.',
 				'[Бюджет VibeIDE на этот прогон: шаг 3 из 20, токенов ~30K из 100K (оценка), времени осталось меньше минуты. Роль будет остановлена, когда какой-то из лимитов исчерпается; частичный результат сохраняется.] Почти исчерпан лимит времени: не начинай новую работу — зафиксируй, что сделано и что осталось, и заверши ход инструментом vibe_complete.',
+				'[Бюджет VibeIDE на этот прогон: шаг 3 из 20, токенов ~30K из 100K (оценка), времени прошло ~7 мин, осталось ~5 мин. Роль будет остановлена, когда какой-то из лимитов исчерпается; частичный результат сохраняется.]',
+				'[Бюджет VibeIDE на этот прогон: шаг 3 из 20, токенов ~30K из 100K (оценка), времени прошло ~1 мин. Роль будет остановлена, когда какой-то из лимитов исчерпается; частичный результат сохраняется.]',
 			],
 		);
 	});

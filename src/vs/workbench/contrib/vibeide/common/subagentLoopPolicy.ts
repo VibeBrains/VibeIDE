@@ -45,6 +45,8 @@ export interface SubagentLoopLimits {
 	readonly maxTokensEst: number;
 	/** Absolute deadline (unix ms); 0 = no wall-clock limit. */
 	readonly deadlineAtMs: number;
+	/** When the run started (unix ms); 0 = unknown. The deadline alone does not say how long the role has been at it. */
+	readonly startedAtMs?: number;
 	readonly maxDeniedActions: number;
 }
 
@@ -81,12 +83,15 @@ export function subagentBudgetNote(state: Pick<SubagentLoopState, 'stepsDone' | 
 	const stepsLeft = limits.maxSteps - state.stepsDone;
 	const tokensLeft = limits.maxTokensEst > 0 ? limits.maxTokensEst - state.tokensUsedEst : undefined;
 	const msLeft = limits.deadlineAtMs > 0 ? limits.deadlineAtMs - state.nowMs : undefined;
+	const msElapsed = limits.startedAtMs !== undefined && limits.startedAtMs > 0 ? Math.max(0, state.nowMs - limits.startedAtMs) : undefined;
 	const parts: string[] = [];
 	parts.push(`шаг ${state.stepsDone + 1} из ${limits.maxSteps}`);
 	if (tokensLeft !== undefined) { parts.push(`токенов ~${Math.round(state.tokensUsedEst / 1000)}K из ${Math.round(limits.maxTokensEst / 1000)}K (оценка)`); }
-	if (msLeft !== undefined) {
-		const minutesLeft = Math.ceil(msLeft / 60_000);
-		parts.push(minutesLeft <= 1 ? 'времени осталось меньше минуты' : `времени осталось ~${minutesLeft} мин`);
+	if (msLeft !== undefined || msElapsed !== undefined) {
+		// Прошедшее рядом с оставшимся: без него роль не видит, давно ли она работает и как быстро идёт расход
+		const left = msLeft === undefined ? '' : Math.ceil(msLeft / 60_000) <= 1 ? 'осталось меньше минуты' : `осталось ~${Math.ceil(msLeft / 60_000)} мин`;
+		const elapsed = msElapsed === undefined ? '' : `прошло ~${Math.floor(msElapsed / 60_000)} мин`;
+		parts.push(`времени ${[elapsed, left].filter(Boolean).join(', ')}`);
 	}
 	// The first limit that is almost gone names what the role should stop doing. Steps count down in
 	// whole hops, so one left is already the last one; the wall clock has no known total here, so
