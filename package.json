@@ -472,7 +472,7 @@
     "build/{buildfile,next/index}.ts": [
       "node scripts/vibe-entrypoints-check.ts"
     ],
-    "{src,scripts,docs,build}/**/*.{ts,tsx,md,json,mjs,cjs,js}": [
+    "{src,scripts,docs,build}/**/*.{ts,tsx,mts,md,json,mjs,cjs,js}": [
       "node scripts/vibe-no-raw-nul.ts"
     ]
   }
