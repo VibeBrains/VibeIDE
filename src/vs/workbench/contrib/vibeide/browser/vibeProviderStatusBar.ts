@@ -9,7 +9,7 @@ import { localize } from '../../../../nls.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../common/contributions.js';
 import { IStatusbarEntry, IStatusbarEntryAccessor, IStatusbarService, StatusbarAlignment } from '../../../services/statusbar/browser/statusbar.js';
 import { IVibeProviderStatusService, ProviderHealth } from '../common/vibeProviderStatusService.js';
-import { IVibeTokenCostForecastService } from '../common/vibeTokenCostForecastService.js';
+import { IVibeTokenCostForecastService, ModelPricing } from '../common/vibeTokenCostForecastService.js';
 import { IVibeideSettingsService } from '../common/vibeideSettingsService.js';
 import { IVibeUnifiedStatusBarService } from '../common/vibeUnifiedStatusBarService.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
@@ -18,6 +18,10 @@ import { IChatThreadService } from './chatThreadService.js';
 import { currentChatLeader, onDidChangeChatLeader } from './chatLeaderWatcher.js';
 import { IVibeAcpSessionsService } from './acp/vibeAcpSessionsService.js';
 import { VIBE_ACP_SHOW_COMMAND_ID } from './acp/vibeAcpAgentsCommand.js';
+import { showTokenCostEntry } from '../common/tokenCostVisibility.js';
+
+/** Тред с моделью чата — у него есть цена, у внешнего агента нет */
+type ModelChatLeader = Exclude<ChatLeader, { kind: 'agent' }>;
 
 /** Связь с внешним агентом треда: сессии ещё нет, она на связи, она оборвалась */
 type AgentLink = 'idle' | 'connected' | 'disconnected';
@@ -25,7 +29,7 @@ type AgentLink = 'idle' | 'connected' | 'disconnected';
 /**
  * VibeIDE Provider Status Widget.
  * Shows real-time provider health in statusbar.
- * Also shows token cost forecast for last request.
+ * Also shows token cost forecast for last request — only while the model has a price.
  */
 export class VibeProviderStatusBarContribution extends Disposable implements IWorkbenchContribution {
 	static readonly ID = 'workbench.contrib.vibeProviderStatusBar';
@@ -34,6 +38,8 @@ export class VibeProviderStatusBarContribution extends Disposable implements IWo
 	private _costEntry: IStatusbarEntryAccessor | undefined;
 	private _providerRow: IDisposable | undefined;
 	private _costRow: IDisposable | undefined;
+	/** Показан ли сейчас элемент стоимости: его нет у модели без цены */
+	private _costShown = false;
 
 	constructor(
 		@IStatusbarService private readonly _statusbarService: IStatusbarService,
@@ -58,7 +64,15 @@ export class VibeProviderStatusBarContribution extends Disposable implements IWo
 
 		const unifiedOnly = this._config.getValue<boolean>('vibeide.statusBar.unifiedOnly') === true;
 		const p = this._getProviderEntryProps();
-		const c = this._getCostEntryProps();
+		const { leader, pricing } = this._costState();
+		this._registerProvider(p, unifiedOnly);
+		if (showTokenCostEntry(pricing)) {
+			this._costShown = true;
+			this._registerCost(this._getCostEntryProps(leader, pricing), unifiedOnly);
+		}
+	}
+
+	private _registerProvider(p: IStatusbarEntry, unifiedOnly: boolean): void {
 		if (unifiedOnly) {
 			this._providerRow = this._unified.registerRow({
 				id: 'vibeide.providerStatus',
@@ -67,6 +81,14 @@ export class VibeProviderStatusBarContribution extends Disposable implements IWo
 				priority: 190,
 				command: 'vibeide.transparency.show',
 			});
+		} else {
+			this._providerEntry = this._statusbarService.addEntry(p, 'vibeide.providerStatus', StatusbarAlignment.RIGHT,
+				{ location: { id: 'status.editor.mode', priority: 190 }, alignment: StatusbarAlignment.RIGHT });
+		}
+	}
+
+	private _registerCost(c: IStatusbarEntry, unifiedOnly: boolean): void {
+		if (unifiedOnly) {
 			this._costRow = this._unified.registerRow({
 				id: 'vibeide.tokenCost',
 				label: c.text,
@@ -75,8 +97,6 @@ export class VibeProviderStatusBarContribution extends Disposable implements IWo
 				command: 'vibeide.tokenBudget.status',
 			});
 		} else {
-			this._providerEntry = this._statusbarService.addEntry(p, 'vibeide.providerStatus', StatusbarAlignment.RIGHT,
-				{ location: { id: 'status.editor.mode', priority: 190 }, alignment: StatusbarAlignment.RIGHT });
 			this._costEntry = this._statusbarService.addEntry(c, 'vibeide.tokenCost', StatusbarAlignment.RIGHT,
 				{ location: { id: 'status.editor.mode', priority: 185 }, alignment: StatusbarAlignment.RIGHT });
 		}
@@ -84,13 +104,19 @@ export class VibeProviderStatusBarContribution extends Disposable implements IWo
 
 	private _refresh(): void {
 		const p = this._getProviderEntryProps();
-		const c = this._getCostEntryProps();
+		const { leader, pricing } = this._costState();
+		// У модели появилась или пропала цена: элемент строки состояния появляется и исчезает целиком
+		if (this._costShown !== showTokenCostEntry(pricing)) {
+			this._wire();
+			return;
+		}
+		const c = this._costShown && pricing ? this._getCostEntryProps(leader, pricing) : undefined;
 		this._providerEntry?.update(p);
-		this._costEntry?.update(c);
+		if (c) { this._costEntry?.update(c); }
 		if (this._providerRow) {
 			this._unified.updateRow('vibeide.providerStatus', { label: p.text, tooltip: typeof p.tooltip === 'string' ? p.tooltip : undefined });
 		}
-		if (this._costRow) {
+		if (c && this._costRow) {
 			this._unified.updateRow('vibeide.tokenCost', { label: c.text, tooltip: typeof c.tooltip === 'string' ? c.tooltip : undefined });
 		}
 	}
@@ -181,28 +207,24 @@ export class VibeProviderStatusBarContribution extends Disposable implements IWo
 		};
 	}
 
-	private _getCostEntryProps(): IStatusbarEntry {
+	/** Ведущий треда и цена его модели; у внешнего агента цены нет — расход идёт по его подписке */
+	private _costState(): { leader: ModelChatLeader; pricing: ModelPricing | null } {
 		const leader = currentChatLeader(this._threads, this._settingsService);
 		if (leader.kind === 'agent') {
-			return {
-				name: localize('vibeTokenCost', 'Стоимость токенов VibeIDE'),
-				text: '$(symbol-currency)',
-				tooltip: localize('vibeTokenCostAgentTooltip', 'Тред ведёт внешний агент {0}: расход хода идёт по его подписке или ключу и записывается в журнал чата. Цену модели чата прогнозировать не по чему.', leader.agentName),
-				command: 'vibeide.tokenBudget.status',
-				ariaLabel: localize('vibeTokenCostAgentAria', 'Расход внешнего агента: {0}', leader.agentName),
-			};
+			return { leader: { kind: 'model', selection: null }, pricing: null };
 		}
+		return { leader, pricing: this._costForecastService.getPricing(leader.selection?.modelName ?? '') };
+	}
+
+	private _getCostEntryProps(leader: ModelChatLeader, pricing: ModelPricing): IStatusbarEntry {
 		// Audit C (Void legacy): pricing was hardcoded to 'gpt-4o-mini' regardless of the
 		// model actually selected — price the CURRENT Chat model instead.
-		const chatModelName = leader.selection?.modelName;
-		const pricing = chatModelName ? this._costForecastService.getPricing(chatModelName) : undefined;
-		const text = pricing
-			? `$(symbol-currency) in ${pricing.inputPer1kTokens.toFixed(3)}/1k`
-			: '$(symbol-currency)';
+		const chatModelName = leader.selection?.modelName ?? '';
+		const text = `$(symbol-currency) in ${pricing.inputPer1kTokens.toFixed(3)}/1k`;
 		return {
 			name: localize('vibeTokenCost', 'Стоимость токенов VibeIDE'),
 			text,
-			tooltip: pricing && chatModelName
+			tooltip: chatModelName
 				? localize('vibeTokenCostTooltipModel', 'Прогноз стоимости токенов для {0}.', chatModelName)
 				: localize('vibeTokenCostTooltip', 'Прогноз стоимости токенов. Запустите задачу, чтобы увидеть оценку.'),
 			command: 'vibeide.tokenBudget.status',
