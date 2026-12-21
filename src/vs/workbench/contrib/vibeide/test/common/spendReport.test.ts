@@ -6,6 +6,7 @@
 import assert from 'assert';
 import { buildSpendReport, hasPricedEntries, SpendReportData } from '../../common/spendReport.js';
 import { SpendEntry, SpendTotals, totalsOf } from '../../common/spendLedger.js';
+import { ProblemReport } from '../../common/problemReports.js';
 
 const entry = (over: Partial<SpendEntry>): SpendEntry => ({
 	day: '2026-12-20', providerId: 'ollama', modelId: 'qwen3:8b', requests: 3, inputTokens: 1000, outputTokens: 200, cachedInputTokens: 0, costUsd: undefined, ...over,
@@ -20,7 +21,7 @@ const report = (over: Partial<SpendReportData> = {}): string => buildSpendReport
 	ledgerWindow: [], windowTotals: [totals([]), totals([]), totals([])], dayWindow: [],
 	keys: [{ title: 'Ollama', providerId: 'ollama', totals: totals([entry({})]) }],
 	perKey: [], anomalies: [], perModel: [], toolTokensProduced: 0, toolTokensCarried: 0, topTools: [],
-	feedbackTallies: [], harnessMetricsLines: ['вывод: 0'],
+	feedbackTallies: [], problemReports: [], harnessMetricsLines: ['вывод: 0'],
 	...over,
 }).replace(/\s/g, ' ');
 
@@ -53,6 +54,21 @@ suite('spendReport', () => {
 		assert.ok(text.includes('| Ollama | `ollama` | $0.01 + неизвестно | 6 |'));
 		assert.ok(text.includes('| Провайдер | Модель | Стоимость | Запросов'));
 		assert.ok(text.includes('Там, где цена модели неизвестна'));
+	});
+
+	test('сообщения о проблемах: пусто — заглушка, есть — таблица, новые сверху, прямая черта экранирована', () => {
+		const empty = report();
+		assert.ok(empty.includes('## Сообщения о проблемах'));
+		assert.ok(empty.includes('Пока пусто'));
+		const reports: ProblemReport[] = [
+			{ atMs: Date.UTC(2026, 11, 20, 10, 0, 0), role: 'explorer', problem: 'Нет файла src/keys.json', stepsDone: 3 },
+			{ atMs: Date.UTC(2026, 11, 21, 9, 30, 0), role: 'coder', problem: 'Ключ не работает | 401', stepsDone: 7 },
+		];
+		const text = report({ problemReports: reports });
+		assert.ok(text.includes('| Когда | Роль | Шагов | Проблема |'));
+		assert.ok(text.includes('| coder | 7 | Ключ не работает \\| 401 |'));
+		// The newer report comes first
+		assert.ok(text.indexOf('Ключ не работает') < text.indexOf('Нет файла'));
 	});
 
 	test('пустой журнал: отчёт не рассыпается', () => {

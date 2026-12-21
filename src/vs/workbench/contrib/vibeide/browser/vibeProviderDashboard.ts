@@ -11,6 +11,7 @@ import { displayInfoOfProviderName, ProviderId } from '../common/vibeideSettings
 import { IVibeHarnessMetricsService } from './vibeHarnessMetricsService.js';
 import { cacheMissPenalty } from '../common/harnessMetrics.js';import { IVibeImplicitFeedbackService } from './vibeImplicitFeedbackService.js';
 import { IVibeToolContextCostService } from './vibeToolContextCostService.js';
+import { IVibeProblemReportsService } from './vibeProblemReportsService.js';
 import { buildSpendReport } from '../common/spendReport.js';
 
 export const IVibeProviderDashboardService = createDecorator<IVibeProviderDashboardService>('vibeProviderDashboardService');
@@ -40,6 +41,7 @@ class VibeProviderDashboardService extends Disposable implements IVibeProviderDa
 		@IVibeideSettingsService private readonly _settingsService: IVibeideSettingsService,
 		@IVibeToolContextCostService private readonly _toolCost: IVibeToolContextCostService,
 		@IVibeImplicitFeedbackService private readonly _feedback: IVibeImplicitFeedbackService,
+		@IVibeProblemReportsService private readonly _problemReports: IVibeProblemReportsService,
 		@IVibeHarnessMetricsService private readonly _harnessMetrics: IVibeHarnessMetricsService,
 		@IVibeDynamicProvidersService private readonly _dynamicProviders: IVibeDynamicProvidersService,
 		@IVibeSubscriptionQuotaService private readonly _quota: IVibeSubscriptionQuotaService,
@@ -88,6 +90,7 @@ class VibeProviderDashboardService extends Disposable implements IVibeProviderDa
 			toolTokensCarried: carried,
 			topTools: this._toolCost.top(CONTEXT_TAX_ROWS).map(t => ({ tool: t.tool, calls: t.calls, produced: t.produced, carried: t.carried })),
 			feedbackTallies: this._feedback.totals().tallies,
+			problemReports: this._problemReports.all(),
 			// Вывод команд, обрезанный пределом; подгрузки отложенных инструментов и промахи кеша после них
 			harnessMetricsLines: [
 				`Вывод команд, обрезанный пределом: **${capped.count}**${capped.count > 0 ? `, в среднем до обрезки ${tokens(Math.round(capped.charsBeforeSum / capped.count))} токенов, максимум ${tokens(capped.charsBeforeMax)}` : ''}.`,

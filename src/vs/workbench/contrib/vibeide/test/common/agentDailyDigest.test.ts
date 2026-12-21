@@ -23,6 +23,21 @@ function run(over: Partial<AgentRunRecord>): AgentRunRecord {
 suite('Agent daily digest', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
 
+	test('a run where the role reported a problem is named, not counted as a success', () => {
+		const digest = buildAgentDailyDigest([
+			run({ runId: 'ok1' }),
+			run({ runId: 'ok2' }),
+			run({ runId: 'stuck', status: 'stopped', stopCode: 'problem-reported', goal: 'файл keys.json отсутствует' }),
+		], { fromMs: NOW - DAY, toMs: NOW });
+
+		const text = formatAgentDailyDigest(digest)!;
+		assert.deepStrictEqual(digest.reported.map(r => r.runId), ['stuck']);
+		assert.strictEqual(digest.succeeded, 2);
+		assert.ok(text.includes('из них требуют внимания 1'));
+		assert.ok(text.includes('Роль сообщила о проблеме с задачей или окружением (1)'));
+		assert.ok(text.includes('файл keys.json отсутствует'));
+	});
+
 	test('failures are named, successes counted, older runs left out', () => {
 		const digest = buildAgentDailyDigest([
 			run({ runId: 'ok1' }),

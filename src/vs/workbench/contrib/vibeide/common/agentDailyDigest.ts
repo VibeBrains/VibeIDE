@@ -19,6 +19,9 @@ import { AgentRunRecord, isLimitStopCode, isTerminalRunStatus } from './agentRun
 /** Runs to name individually before switching to counts. */
 const MAX_NAMED_RUNS = 5;
 
+/** Stop code the runner writes when the role called `vibe_complete` with a `problem`. */
+const PROBLEM_REPORTED_STOP_CODE = 'problem-reported';
+
 /** How much of a goal survives in a one-line entry. */
 const GOAL_LIMIT = 80;
 
@@ -28,6 +31,8 @@ export interface AgentDailyDigest {
 	readonly total: number;
 	readonly failed: readonly AgentRunRecord[];
 	readonly limited: readonly AgentRunRecord[];
+	/** Runs where the role itself reported a problem with the task or the environment (`vibe_complete.problem`) and stopped. */
+	readonly reported: readonly AgentRunRecord[];
 	readonly succeeded: number;
 	readonly stillRunning: number;
 	readonly tokensTotal: number;
@@ -46,11 +51,13 @@ export function buildAgentDailyDigest(records: readonly AgentRunRecord[], period
 	});
 
 	const failed = inPeriod.filter(r => r.status === 'failed' || r.status === 'orphaned');
+	// A reported problem is not a limit and not a crash, but it is unfinished work the reader must see.
+	const reported = inPeriod.filter(r => r.stopCode === PROBLEM_REPORTED_STOP_CODE && r.status !== 'failed' && r.status !== 'orphaned');
 	// Only ceiling codes count as "limited": the ledger distinguishes them from ordinary stop
 	// reasons, and calling every stopped run limited would inflate the section people read first.
 	const limited = inPeriod.filter(r => isLimitStopCode(r.stopCode) && r.status !== 'failed' && r.status !== 'orphaned');
 	const stillRunning = inPeriod.filter(r => !isTerminalRunStatus(r.status)).length;
-	const succeeded = inPeriod.length - failed.length - limited.length - stillRunning;
+	const succeeded = inPeriod.length - failed.length - limited.length - reported.length - stillRunning;
 
 	const artifacts = new Set<string>();
 	for (const record of inPeriod) {
@@ -65,6 +72,7 @@ export function buildAgentDailyDigest(records: readonly AgentRunRecord[], period
 		total: inPeriod.length,
 		failed,
 		limited,
+		reported,
 		succeeded: Math.max(0, succeeded),
 		stillRunning,
 		tokensTotal: inPeriod.reduce((sum, r) => sum + (r.tokensUsed ?? 0), 0),
@@ -115,7 +123,7 @@ export function formatAgentDailyDigest(digest: AgentDailyDigest): string | undef
 		return undefined;
 	}
 	const lines: string[] = [];
-	const problems = digest.failed.length + digest.limited.length;
+	const problems = digest.failed.length + digest.limited.length + digest.reported.length;
 	const period = describePeriod(digest.periodFromMs, digest.periodToMs);
 	lines.push(problems > 0
 		? `⚠️ Сводка ${period}: ${digest.total} прогонов, из них требуют внимания ${problems}.`
@@ -131,6 +139,13 @@ export function formatAgentDailyDigest(digest: AgentDailyDigest): string | undef
 		lines.push('', `**Остановлены лимитом (${digest.limited.length}):**`, ...digest.limited.slice(0, MAX_NAMED_RUNS).map(describeRun));
 		if (digest.limited.length > MAX_NAMED_RUNS) {
 			lines.push(`…и ещё ${digest.limited.length - MAX_NAMED_RUNS}`);
+		}
+	}
+
+	if (digest.reported.length) {
+		lines.push('', `**Роль сообщила о проблеме с задачей или окружением (${digest.reported.length}):**`, ...digest.reported.slice(0, MAX_NAMED_RUNS).map(describeRun));
+		if (digest.reported.length > MAX_NAMED_RUNS) {
+			lines.push(`…и ещё ${digest.reported.length - MAX_NAMED_RUNS}`);
 		}
 	}
 

@@ -5,6 +5,7 @@
 
 import { SpendEntry, SpendTotals, totalsOf } from './spendLedger.js';
 import { implicitFeedbackLabel, ImplicitFeedbackTally } from './implicitFeedback.js';
+import { ProblemReport } from './problemReports.js';
 
 const money = (usd: number): string => usd >= 0.01 || usd === 0 ? `$${usd.toFixed(2)}` : `$${usd.toFixed(4)}`;
 const tokens = (n: number): string => n.toLocaleString('ru-RU');
@@ -38,6 +39,8 @@ export type SpendReportData = {
 	toolTokensCarried: number;
 	topTools: readonly SpendReportToolRow[];
 	feedbackTallies: readonly ImplicitFeedbackTally[];
+	/** The newest last; the report shows the last `PROBLEM_REPORT_ROWS` */
+	problemReports: readonly ProblemReport[];
 	harnessMetricsLines: readonly string[];
 };
 
@@ -60,6 +63,7 @@ export function buildSpendReport(d: SpendReportData): string {
 	lines.push(...spendSection(d, showCost));
 	lines.push('', ...contextTaxSection(d));
 	lines.push('', ...feedbackSection(d.feedbackTallies));
+	lines.push('', ...problemReportsSection(d.problemReports));
 	lines.push('', '## Замеры харнеса', '', ...d.harnessMetricsLines.map(line => `- ${line}`));
 
 	lines.push(
@@ -207,6 +211,39 @@ function contextTaxSection(d: SpendReportData): string[] {
 		'оплачивается тридцать восемь раз. Результат, выброшенный обрезкой истории, дальше не',
 		'считается — учитывается то, что реально ушло в запрос. Объём в токенах при этом оценочный:',
 		'провайдер тарифицирует промпт целиком и не говорит, чья это часть.',
+	];
+}
+
+/** How many reports the report names: this is a reading list, the store keeps more. */
+const PROBLEM_REPORT_ROWS = 10;
+
+/** How much of a problem survives in a table row; the full text is in the activity log. */
+const PROBLEM_CELL_CHARS = 160;
+
+function flattenCell(text: string): string {
+	const flat = text.replace(/\s+/g, ' ').trim();
+	return flat.length > PROBLEM_CELL_CHARS ? `${flat.slice(0, PROBLEM_CELL_CHARS)}…` : flat;
+}
+
+function problemReportsSection(reports: readonly ProblemReport[]): string[] {
+	if (!reports.length) {
+		return [
+			'## Сообщения о проблемах',
+			'',
+			'_Пока пусто — строка появится, когда роль завершит прогон с полем `problem` инструмента `vibe_complete`._',
+		];
+	}
+	const newest = reports.slice(-PROBLEM_REPORT_ROWS).reverse();
+	return [
+		'## Сообщения о проблемах',
+		'',
+		'Роль без человека не может переспросить, поэтому она сообщает, что мешает работе: нет файла, не работает',
+		'ключ, инструмент падает без ошибки. Частые отчёты об одном и том же — дефект харнеса или окружения,',
+		'а не сбой роли. Полный текст — в журнале активности.',
+		'',
+		'| Когда | Роль | Шагов | Проблема |',
+		'|---|---|---|---|',
+		...newest.map(r => `| ${new Date(r.atMs).toLocaleString('ru-RU')} | ${r.role || '—'} | ${r.stepsDone} | ${flattenCell(r.problem).replace(/\|/g, '\\|')} |`),
 	];
 }
 
