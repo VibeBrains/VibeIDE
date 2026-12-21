@@ -133,5 +133,5 @@ all ⊃ eol ⊇ indentation ⊃ copyright ⊃ typescript
 
 **Применение:**
 - Новый скрипт — на `.ts`/`.mts`. `scripts/tsconfig.json` проверяет только `*.ts` под CommonJS; `.mts` проверять отдельно: `npx tsgo --noEmit --strict --module nodenext --moduleResolution nodenext --target es2022 --skipLibCheck --types node scripts/<имя>.mts`.
-- Глоб `vibe-no-raw-nul` в `lint-staged` перечислял `ts,tsx,md,json,mjs,cjs,js` — `.mts` под него не попадал. Исправлено 21.12 (`2ecfd4776a9`): добавлен `mts`; проверено пробным файлом с NUL-байтом — задача запускается и падает на нём. `.cts` в репозитории нет, в глоб не добавлен.
+- Глоб `vibe-no-raw-nul` в `lint-staged` перечислял `ts,tsx,md,json,mjs,cjs,js` — `.mts` под него не попадал. Исправлено 21.12 (`2ecfd4776a9`): добавлен `mts`; проверено пробным файлом с NUL-байтом — задача запускается и падает на нём.
 - Диагноз по сообщению хука — искать строку в источнике (`grep -rn "No staged files found" build scripts`), а не по памяти о том, какой шаг обычно падает: первая версия («виноват lint-staged, поможет `--allow-empty`») была опровергнута одним прогоном.
