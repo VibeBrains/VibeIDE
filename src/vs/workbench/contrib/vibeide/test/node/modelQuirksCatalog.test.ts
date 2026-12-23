@@ -97,6 +97,14 @@ suite('ModelQuirks — настоящий каталог resources/model-quirks.
 		['gpt-6.1-sol', { effortByUpdate: true }],
 		['o3-pro', { responsesOnly: true }],
 		['gpt-5-pro', { responsesOnly: true }],
+		// DIGEST-1201: правила с source/observedAt без новых полей (в схеме нет AUTO-видео, PDF page_image,
+		// потолка усилия и границ каталога) всё равно должны находиться в настоящем каталоге
+		['gemini-helium', {}],
+		['claude-opus-5-6', { adaptiveThinking: true, effortBySystemMessage: true }],
+		['claude-sonnet-5-6', { adaptiveThinking: true }],
+		['k3.2-flash', {}],
+		['qwen4-35b-a3b', { temperature: 0.55, topP: 1.0 }],
+		['minicpm5', {}],
 	];
 
 	// OpenCode Go вышел из встроенных: его подключает файл набора с id `opencode-go`. Правила каталога привязаны к подстроке

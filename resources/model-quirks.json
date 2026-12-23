@@ -388,6 +388,45 @@
 			"source": "platform.claude.com/docs/en/build-with-claude/effort#change-effort-mid-conversation-beta; причуда EFFORT_BY_SYSTEM_MESSAGE набора VibeBrains",
 			"observedAt": "2026-10-08",
 			"note": "Смена усилия посреди треда без сгоревшего кэша: запрос держит уровень первого ответа модели в треде, а новый уровень уходит системным сообщением без текста с output_config.effort перед сообщением пользователя (бета mid-conversation-output-config-2026-07-01). Только собственный API Anthropic и только при адаптивном мышлении: у Sonnet 5.5 с between_tools и у Haiku 5.5 с disabled смена уровня — 400. Живьём не проверено — ключа Anthropic нет."
+		},
+		{
+			"match": "gemini-helium",
+			"source": "aistudio.google.com/docs/changelog (18.12.2026); deepmind.google/models/model-cards/gemini-helium; сводка 19.12.2026",
+			"observedAt": "2026-12-23",
+			"note": "Gemini Helium GA 18.12.2026 (наследник Hydrogen): AUTO-режим обработки видео (короткие клипы статично, длинные агентно) и streamlined PDF page_image меняют поведение по умолчанию только на Helium. В схеме квирков нет полей для AUTO-видео и PDF page_image — правило фиксирует факт и источник; отдельного поля не выдумываем. Цена $1.50/$7.50 — вторичные источники (ToolColumn/aiweekly; OpenRouter batch 0.75/3.75 согласуется), вендорская страница цен не открыта. Живьём не проверено."
+		},
+		{
+			"match": "claude-opus-5-6",
+			"adaptiveThinking": true,
+			"effortBySystemMessage": true,
+			"source": "сводка 22.12.2026, 23.12.2026 (выпуск 21.12.2026); platform.claude.com/docs/en/models/opus-5-6/overview в сводке",
+			"observedAt": "2026-12-23",
+			"note": "Claude Opus 5.6 (21.12.2026): $4/$20, уровни усилия Medium / High / Max, tbench TB 4.1 70.3 ± 2.3, Vals TB 4.1 67.17 ± 5.26 (по сводке 23.12.2026). Умолчание усилия и ограничения temperature/topP сводка не называет — не проверялись, ключа Anthropic нет; прогон 5.6 против 5.5 не делался. Данные о кэше и fast не найдены. adaptiveThinking и effortBySystemMessage унаследованы от линейки Opus 5; правило с id нужно, чтобы 5.6 не терялся при точечных правках. Живьём не проверено."
+		},
+		{
+			"match": "claude-sonnet-5-6",
+			"adaptiveThinking": true,
+			"source": "сводка 22.12.2026, 23.12.2026 (выпуск 21.12.2026); platform.claude.com/docs/en/models/sonnet-5-6/overview в сводке",
+			"observedAt": "2026-12-23",
+			"note": "Claude Sonnet 5.6 (21.12.2026): $2/$10, уровни усилия Medium / High / Max, tbench TB 4.1 69.4 ± 2.7, Vals TB 4.1 62.63 (по сводке 23.12.2026). Умолчание усилия и ограничения temperature/topP сводка не называет — не проверялись, ключа Anthropic нет; прогон 5.6 против 5.5 не делался. Данные о кэше и fast не найдены. Ломающие изменения 5.5 (between_tools, tool_choice) для 5.6 в сводке не подтверждены и сюда не переносились. Живьём не проверено."
+		},
+		{
+			"match": "k3.2-flash",
+			"source": "сводка 23.12.2026 (выпуск 22.12.2026, Kimi K3.2 Flash); страницы вендора не открывались",
+			"observedAt": "2026-12-23",
+			"note": "Kimi K3.2 Flash: переусердствование на максимальном усилии и выход за рамки задачи. Потолок усилия задан профилем kimiK3.2Flash (low/high, max убран); строгие границы каталога — maxPromptDirectoryChars 4000 (эвристика, не факт вендора). В схеме квирков нет полей для потолка усилия и границ каталога. Сэмплинг и возврат рассуждения для K3.2 отдельно не объявлены; широкое правило kimi-k3 по подстроке на голый id k3.2-flash не срабатывает. Живьём не проверено."
+		},
+		{
+			"match": "qwen4-35b-a3b",
+			"source": "сводка 07.12.2026, 08.12.2026, 09.12.2026, 12.12.2026, 19.12.2026, 23.12.2026 (веса 04.12.2026, Qwen/Qwen4-35B-A3B)",
+			"observedAt": "2026-12-23",
+			"note": "Qwen4-35B-A3B локально: 35B MoE (~3B активных) + 20B Engram + 2B MTP, окно 1 048 576, нативный vision encoder, Apache 2.0; GGUF для llama.cpp / Ollama / LM Studio. Сэмплинг, возврат reasoning_content, streaming и effort для локальной сборки не проверялись — живьём локально не запускалось. Общее правило qwen (temperature 0.55, topP 1.0) продолжает действовать по подстроке; отдельных полей не добавляем, пока нет замера."
+		},
+		{
+			"match": "minicpm5",
+			"source": "сводка 09.12.2026, 10.12.2026 (OpenBMB, PR 08.12.2026, openbmb/MiniCPM5-15B-A2.5B)",
+			"observedAt": "2026-12-23",
+			"note": "MiniCPM5-15B-A2.5B локально: 15B total / 2.5B активных, окно 524 288, Apache-2.0; GGUF для llama.cpp / Ollama / LM Studio. Function calling, reasoning_content, streaming и effort не проверялись — живьём локально не запускалось; полей не добавляем, пока нет замера."
 		}
 	]
 }

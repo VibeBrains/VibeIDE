@@ -663,6 +663,21 @@ const openSourceModelOptions_assumingOAICompat = {
 		contextWindow: 1_048_576, reservedOutputTokenSpace: 32_768,
 		cost: { input: 4.00, cache_read: 0.20, output: 20.00 },
 	},
+	// Kimi K3.2 Flash (по сводке 23.12.2026, выпуск 22.12.2026): первая Flash-модель линейки K3, окно 1M,
+	// нативный вход image+video, $0.30/$1.20, чтение кэша $0.006, запись $0.30/5 мин и $0.60/1 ч.
+	// Вендорские страницы не открывались, живьём не проверено. Уровни усилия ограничены low/high: max из
+	// ползунка убран — в сводке отмечено переусердствование на максимальном усилии.
+	// maxPromptDirectoryChars — эвристика под «строгие границы каталога» из сводки, не факт вендора.
+	'kimiK3.2Flash': {
+		supportsFIM: false,
+		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
+		supportsVision: true,
+		reasoningCapabilities: { supportsReasoning: true, canTurnOffReasoning: false, canIOReasoning: true, reasoningSlider: { type: 'effort_slider', values: ['low', 'high'], default: 'high' } },
+		contextWindow: 1_048_576, reservedOutputTokenSpace: 32_768,
+		maxPromptDirectoryChars: 4_000,
+		cost: { input: 0.30, cache_read: 0.006, cache_write: 0.30, cache_write_1h: 0.60, output: 1.20 },
+	},
 	// Kimi K3: thinking always on, levels low/high/max; the vendor default is max on the Open Platform and high on Kimi Code,
 	// so the slider names one explicitly — high, the cheaper of the two (platform.kimi.ai/docs/guide/kimi-k3-quickstart,
 	// kimi.com/code/docs/en/kimi-code/models). Price: platform.kimi.ai/docs/pricing/chat, 30.09.2026
@@ -736,9 +751,11 @@ const openSourceModelOptions_assumingOAICompat = {
 		contextWindow: 262_144, reservedOutputTokenSpace: 32_768,
 		cost: { input: 0.60, output: 2.50 },
 	},
-	// Meta Muse Ember (09.11.2026): the lightest Muse for bulk agent steps, $0.10/$0.50, 1M window, up to 512K out, takes
-	// images. Served by the same Meta Model API as Muse Spark (`muse-ember-1.0`). Without a profile it fell to the zero-price
-	// default, and the router read it as free. Reasoning knobs are not documented, so none are declared (сводка 19.11)
+	// Meta Muse Ember 1.1 (08.12.2026): the lightest Muse for bulk agent steps; 1M window, up to 512K out, takes images.
+	// С 15.12.2026 23:59 PT — $0.07/$0.35 за 1M, кэш $0.002 (по сводке 12.12.2026, 15.12.2026, 23.12.2026);
+	// бесплатный период 08–15.12.2026 закончился, старая цена $0.10/$0.50 больше не действует, надбавки за длинный
+	// промпт нет. API Meta Model API (`muse-ember-1.1`), также OpenRouter/OpenCode (`openai`). Настройки рассуждения
+	// не документированы, поэтому не объявлены. Без профиля модель падала в нулевую цену, и роутер считал её бесплатной.
 	'museEmber': {
 		supportsFIM: false,
 		supportsSystemMessage: 'system-role',
@@ -746,7 +763,7 @@ const openSourceModelOptions_assumingOAICompat = {
 		supportsVision: true,
 		reasoningCapabilities: false,
 		contextWindow: 1_000_000, reservedOutputTokenSpace: 32_768,
-		cost: { input: 0.10, output: 0.50 },
+		cost: { input: 0.07, output: 0.35, cache_read: 0.002 },
 	},
 	// FIM only
 	'starcoder2': {
@@ -803,11 +820,17 @@ const extensiveModelOptionsFallback: VoidStaticProviderInfo['modelOptionsFallbac
 		};
 	};
 
-	// Gemini 4 Hydrogen идёт до общего gemini-4: у него своя цена $1.50/$7.50, а не аргоновские $2/$10
-	if (lower.includes('gemini-4') && lower.includes('hydrogen')) { return toFallback(geminiModelOptions, 'gemini-4-hydrogen'); }
-	// Gemini 4: профиль один, поэтому он стоит до всех веток третьего поколения и до общей ветки `gemini` внизу
-	// Без него любой id Argon получил бы цену и уровни мышления Flash третьего поколения
-	if (lower.includes('gemini-4')) { return toFallback(geminiModelOptions, 'gemini-4-argon'); }
+	// Gemini 4: свои профили у Hydrogen, Helium, Argon и Carbon; ветка стоит до поколения 3 и общей `gemini` внизу
+	// С 15.12.2026 Argon снят с выбора и его запросы уходят на Carbon, поэтому неизвестный gemini-4 — это Carbon
+	if (lower.includes('gemini-4')) {
+		if (lower.includes('hydrogen')) { return toFallback(geminiModelOptions, 'gemini-4-hydrogen'); }
+		if (lower.includes('helium')) { return toFallback(geminiModelOptions, 'gemini-helium'); }
+		if (lower.includes('argon')) { return toFallback(geminiModelOptions, 'gemini-4-argon'); }
+		if (lower.includes('carbon')) { return toFallback(geminiModelOptions, 'gemini-4-carbon'); }
+		return toFallback(geminiModelOptions, 'gemini-4-carbon');
+	}
+	// Helium зовётся без поколения в id (`google/gemini-helium` у агрегатора), поэтому ветка своя, не `gemini-4`
+	if (lower.includes('gemini') && lower.includes('helium')) { return toFallback(geminiModelOptions, 'gemini-helium'); }
 
 	// Gemini 3 models (latest). NARROW branches MUST stay above the catch-all `gemini-3` — otherwise every
 	// new 3.x id (Flash, Flash-Lite, whatever ships next) silently inherits the PRO profile: Pro pricing,
@@ -898,6 +921,8 @@ const extensiveModelOptionsFallback: VoidStaticProviderInfo['modelOptionsFallbac
 	if (lower.includes('kimi-k3.1') || /(^|\/)k3\.1-pro/.test(lower)) {
 		return toFallback(openSourceModelOptions_assumingOAICompat, lower.includes('highspeed') ? 'kimiK3.1ProHighspeed' : 'kimiK3.1Pro');
 	}
+	// Kimi K3.2 Flash (по сводке 23.12.2026): своя ветка до kimi-k3, иначе `kimi-k3.2-flash` получал цену K3
+	if (lower.includes('k3.2-flash') || lower.includes('kimi-k3.2') || /(^|\/)k3\.2($|-)/.test(lower)) { return toFallback(openSourceModelOptions_assumingOAICompat, 'kimiK3.2Flash'); }
 	// `k3-256k` goes first: the general K3 branch below would give it the 1M window
 	if (/(^|\/)k3-256k/.test(lower)) { return toFallback(openSourceModelOptions_assumingOAICompat, 'kimiK3_256k'); }
 	// Kimi Code names K3 `k3` and `k3-256k`; the Open Platform and aggregators `kimi-k3`
@@ -966,6 +991,28 @@ const anthropicModelOptions = {
 	// с бюджетом отвечает 400, сила задаётся уровнем в `output_config.effort`
 	// (platform.claude.com/docs/en/build-with-claude/extended-thinking, сверено 18.09.2026).
 	// Цены и окно — со страницы цен вендора того же дня; окно 1M действует с поколения 4.6.
+	// Claude Opus 5.6 (выпуск 21.12.2026; по сводке 22.12.2026, 23.12.2026): цена $4/$20 без изменений.
+	// Данные о кэше и fast-режиме сводка не называет — поля кэша не задаём, чтобы не выдумывать.
+	// Окно 1M и запас 64K — как у Opus 5.5 (сводка окно не пересматривает). Уровни medium/high/max;
+	// умолчание high выбрано по соглашению, в сводке не названо. Семантика мышления — как у 5.5.
+	// Бенчмарки: tbench TB 4.1 70.3 ± 2.3, Vals TB 4.1 67.17 ± 5.26 (по сводке 23.12.2026).
+	// temperature/topP и прогон 5.6 против 5.5 живьём не проверялись — ключей нет.
+	'claude-opus-5-6': {
+		contextWindow: 1_000_000,
+		reservedOutputTokenSpace: 64_000,
+		cost: { input: 4.00, output: 20.00 },
+		downloadable: false,
+		supportsFIM: false,
+		specialToolFormat: 'anthropic-style',
+		supportsSystemMessage: 'separated',
+		reasoningCapabilities: {
+			supportsReasoning: true,
+			canTurnOffReasoning: false,
+			canIOReasoning: true,
+			reasoningReservedOutputTokenSpace: 64_000,
+			reasoningSlider: { type: 'effort_slider', values: ['medium', 'high', 'max'], default: 'high' },
+		},
+	},
 	// 64K of output: thinking cannot be switched off on these models and spends the same `max_tokens` as the
 	// answer, so the former 8K cut long agentic turns short. 64K is what the vendor suggests for such turns.
 	'claude-opus-5-5': {
@@ -1056,6 +1103,29 @@ const anthropicModelOptions = {
 			canIOReasoning: true,
 			reasoningReservedOutputTokenSpace: 64_000,
 			reasoningSlider: { type: 'effort_slider', values: ['low', 'medium', 'high', 'xhigh', 'max'], default: 'high' },
+		},
+	},
+	// Claude Sonnet 5.6 (выпуск 21.12.2026; по сводке 22.12.2026, 23.12.2026): цена $2/$10 без изменений, данные
+	// о кэше и fast-режиме сводка не называет — поля кэша не задаём. Окно 1M и запас 128K — как у Sonnet 5.5.
+	// Уровни medium/high/max, умолчание high выбрано по соглашению (в сводке не названо). «Выключено» —
+	// between_tools с усилием low, как у 5.5: сводка это не пересматривает, живьём не проверено.
+	// Бенчмарки: tbench TB 4.1 69.4 ± 2.7, Vals TB 4.1 62.63 (по сводке 23.12.2026).
+	'claude-sonnet-5-6': {
+		contextWindow: 1_000_000,
+		reservedOutputTokenSpace: 128_000,
+		cost: { input: 2.00, output: 10.00 },
+		downloadable: false,
+		supportsFIM: false,
+		specialToolFormat: 'anthropic-style',
+		supportsSystemMessage: 'separated',
+		reasoningCapabilities: {
+			supportsReasoning: true,
+			canTurnOffReasoning: true,
+			reasoningOffPayload: { thinking: { type: 'between_tools' } },
+			reasoningOffEffort: 'low',
+			canIOReasoning: true,
+			reasoningReservedOutputTokenSpace: 128_000,
+			reasoningSlider: { type: 'effort_slider', values: ['medium', 'high', 'max'], default: 'high' },
 		},
 	},
 	// Sonnet 5.5 (2026-09-28, platform.claude.com/docs/en/models/sonnet-5-5/migration-guide): `disabled` answers 400
@@ -1224,8 +1294,10 @@ const anthropicFallbackProfiles: ReadonlyArray<readonly [RegExp, keyof typeof an
 	[/(fable|mythos)-?5[-.]2/, 'claude-fable-5-2'],
 	[/(fable|mythos)-?5[-.]1/, 'claude-fable-5-1'],
 	[/(fable|mythos)-?5/, 'claude-fable-5'],
+	[/opus-?5[-.]6/, 'claude-opus-5-6'],
 	[/opus-?5[-.]5/, 'claude-opus-5-5'],
 	[/opus-?5|opus.*4[-.][78]/, 'claude-opus-5'],
+	[/sonnet-?5[-.]6/, 'claude-sonnet-5-6'],
 	[/sonnet-?5[-.]5/, 'claude-sonnet-5-5'],
 	[/sonnet-?5/, 'claude-sonnet-5'],
 	[/claude-opus-4-5|claude-4-5-opus|claude-opus.*4\.5/, 'claude-opus-4-5-20251101'],
@@ -1716,7 +1788,7 @@ const gemini3Flash = {
 	costSchedule: {
 		validUntil: '2027-01-01',
 		after: { input: 1.50, output: 7.50 },
-		note: 'вводная цена до 31.12.2026, дальше стандартная (ai.google.dev/gemini-api/docs/pricing)',
+		note: 'вводная цена до 31.12.2026, дальше стандартная (ai.google.dev/gemini-api/docs/pricing); с 12.01.2027 запись кэша 1.25× входа (по сводке 12.12.2026, 23.12.2026)',
 	},
 } as const satisfies VibeideStaticModelInfo;
 
@@ -1741,17 +1813,18 @@ const geminiProLongContext = { over_input_tokens: 200_000, input: 2, cache: 2, o
 export const geminiModelOptions = { // https://ai.google.dev/gemini-api/docs/pricing
 	// Gemini 4 Argon: окно 1 048 576 на вход и выход вместе, вывод по умолчанию 65 536 (до 1 048 576 в режиме long decode)
 	// Мышление low, medium, high, по умолчанию medium; minimal и «выключено» вендор для неё не называет
-	// Цена плоская, без порога по длине: вводная до 30.11.2026 включительно, с 01.12.2026 вдвое выше; вывод считает и мышление
-	// Кэш только неявный, явного нет. Сверено 21.10.2026: ai.google.dev, страницы models/gemini-4-argon, pricing и thinking
+	// Цена плоская: с 01.12.2026 $4/$20, чтение кэша $0.20; с 12.01.2027 запись кэша 1.25× входа = $5.00 (по сводке 12.12.2026, 23.12.2026)
+	// Снят с выбора 15.12.2026: запросы обслуживает Carbon, поэтому deprecation с датой и заменой (по сводке 15.12.2026)
 	'gemini-4-argon': {
 		contextWindow: 1_048_576,
 		reservedOutputTokenSpace: 65_536,
-		cost: { input: 2.00, output: 10.00, cache_read: 0.10 },
+		cost: { input: 4.00, output: 20.00, cache_read: 0.20 },
 		costSchedule: {
-			validUntil: '2026-12-01',
-			after: { input: 4.00, output: 20.00, cache_read: 0.20 },
-			note: 'вводная цена до 30.11.2026 включительно, дальше вдвое выше (ai.google.dev/gemini-api/docs/pricing)',
+			validUntil: '2027-01-12',
+			after: { input: 4.00, output: 20.00, cache_read: 0.20, cache_write: 5.00 },
+			note: 'с 12.01.2027 запись кэша 1.25× входа (по сводке 12.12.2026, 23.12.2026)',
 		},
+		deprecation: { date: '2026-12-15', replacedBy: 'gemini-4-carbon', note: 'с 15.12.2026 запросы обслуживает Gemini 4 Carbon (по сводке 15.12.2026)' },
 		downloadable: false,
 		supportsFIM: false,
 		supportsSystemMessage: 'separated',
@@ -1761,15 +1834,60 @@ export const geminiModelOptions = { // https://ai.google.dev/gemini-api/docs/pri
 	// Gemini 4 Hydrogen: выход 12.11.2026, цена вендора $1.50/$7.50 за 1M токенов вход/выход
 	// Профиль свой, а не Argon: без него `gemini-4-hydrogen` получал цену Argon, вдвое дороже на выходе
 	// Окно, запас вывода и уровни мышления — как у Argon: вендор их для Hydrogen не менял
+	// С 12.01.2027 запись кэша 1.25× входа = $1.875 (по сводке 12.12.2026, 23.12.2026)
 	'gemini-4-hydrogen': {
 		contextWindow: 1_048_576,
 		reservedOutputTokenSpace: 65_536,
 		cost: { input: 1.50, output: 7.50 },
+		costSchedule: {
+			validUntil: '2027-01-12',
+			after: { input: 1.50, output: 7.50, cache_write: 1.875 },
+			note: 'с 12.01.2027 запись кэша 1.25× входа (по сводке 12.12.2026, 23.12.2026)',
+		},
 		downloadable: false,
 		supportsFIM: false,
 		supportsSystemMessage: 'separated',
 		specialToolFormat: 'gemini-style',
 		reasoningCapabilities: gemini3Thinking(['low', 'medium', 'high'], 'medium'),
+	},
+	// Gemini 4 Carbon (по сводке 20.11.2026, 18.12.2026, 22.12.2026, 23.12.2026): действующая замена Argon с 15.12.2026.
+	// Окно 1M, мышление low/medium/high (умолчание medium, как у Argon), цена $4/$20; чтение кэша в сводке не названо.
+	// С 12.01.2027 запись кэша 1.25× входа = $5.00 (по сводке 12.12.2026, 23.12.2026). Живьём не проверено.
+	'gemini-4-carbon': {
+		contextWindow: 1_048_576,
+		reservedOutputTokenSpace: 65_536,
+		cost: { input: 4.00, output: 20.00 },
+		costSchedule: {
+			validUntil: '2027-01-12',
+			after: { input: 4.00, output: 20.00, cache_write: 5.00 },
+			note: 'с 12.01.2027 запись кэша 1.25× входа (по сводке 12.12.2026, 23.12.2026)',
+		},
+		downloadable: false,
+		supportsFIM: false,
+		supportsSystemMessage: 'separated',
+		specialToolFormat: 'gemini-style',
+		reasoningCapabilities: gemini3Thinking(['low', 'medium', 'high'], 'medium'),
+	},
+	// Gemini Helium (GA 18.12.2026; по сводке 19.12.2026, 22.12.2026, 23.12.2026): наследник Hydrogen.
+	// Окно 1M; по умолчанию 64K вывода на запрос (65 536), синхронно до 128K, фоном long decode до 1M —
+	// плоский запас оставлен 64K, как у соседей. Пять уровней мышления minimal/low/medium/high/xhigh, умолчание high.
+	// Вход text/image/audio/video. Цена $1.50/$7.50 — вторичные источники (ToolColumn/aiweekly; OpenRouter batch
+	// 0.75/3.75 согласуется), вендорская страница цен не открыта. С 12.01.2027 запись кэша 1.25× входа = $1.875
+	// (по сводке 12.12.2026, 23.12.2026). Живьём не проверено.
+	'gemini-helium': {
+		contextWindow: 1_048_576,
+		reservedOutputTokenSpace: 65_536,
+		cost: { input: 1.50, output: 7.50 },
+		costSchedule: {
+			validUntil: '2027-01-12',
+			after: { input: 1.50, output: 7.50, cache_write: 1.875 },
+			note: 'цена по сводке 19.12.2026; с 12.01.2027 запись кэша 1.25× входа (по сводке 12.12.2026, 23.12.2026)',
+		},
+		downloadable: false,
+		supportsFIM: false,
+		supportsSystemMessage: 'separated',
+		specialToolFormat: 'gemini-style',
+		reasoningCapabilities: gemini3Thinking(['minimal', 'low', 'medium', 'high', 'xhigh'], 'high'),
 	},
 	'gemini-3.8-flash': gemini3Flash,
 	// Снята с выбора 08.10.2026, но адрес вендор не выключает: запросы сами уходят на замену
@@ -1832,6 +1950,8 @@ export const geminiModelOptions = { // https://ai.google.dev/gemini-api/docs/pri
 		supportsSystemMessage: 'separated',
 		specialToolFormat: 'gemini-style',
 		reasoningCapabilities: gemini25Thinking,
+		// Вендор направляет 2.5 Pro на 3.8 Flash; дату выключения не назвал, поэтому только замена
+		deprecation: { replacedBy: 'gemini-3.8-flash', note: 'вендор направляет запросы 2.5 Pro на 3.8 Flash' },
 	},
 	'gemini-2.5-flash': {
 		contextWindow: 1_048_576,
@@ -1970,7 +2090,41 @@ const mistralLarge4: VibeideStaticModelInfo = {
 	reasoningCapabilities: false,
 };
 
+// Mistral 5 Flash (preview 17.12.2026; по сводке 18.12.2026, 19.12.2026, 23.12.2026): 422.1B total / 24.1B active,
+// 1M context, 256K output, multimodal text+image, $0.21/$0.60, cache read $0.025. TB 4.1: 47 (aireleasetracker)
+// против 44.4 (marktechpost) — конфликт вторичных прогонов AA; в tbench/Vals записи нет. Streaming и tool-calling
+// живьём не проверялись — ключа Mistral нет. В Ollama не добавляем: self-host 8×H100 / 4×H200 / 2×B200-B300.
+const mistral5Flash: VibeideStaticModelInfo = {
+	contextWindow: 1_000_000,
+	reservedOutputTokenSpace: 256_000,
+	cost: { input: 0.21, cache_read: 0.025, output: 0.60 },
+	supportsFIM: false,
+	supportsVision: true,
+	specialToolFormat: 'openai-style',
+	downloadable: { sizeGb: 'not-known' },
+	supportsSystemMessage: 'system-role',
+	reasoningCapabilities: false,
+};
+
+// Mistral 5 Nano (спеки раскрыты 18.12.2026; по сводке 19.12.2026, 23.12.2026): 95.2B total / 6.7B active,
+// 1M context, вход text+image, $0.105/$0.30, cache read $0.0125; три уровня усилия low/high (умолчание)/max.
+// Вывод в сводке не назван — запас 32K, как у других 1M-моделей. В Ollama не добавляем: одна H100/H200,
+// ноутбучным классом не является (сводка 19.12.2026). Streaming/tool-calling живьём не проверялись.
+const mistral5Nano: VibeideStaticModelInfo = {
+	contextWindow: 1_000_000,
+	reservedOutputTokenSpace: 32_768,
+	cost: { input: 0.105, cache_read: 0.0125, output: 0.30 },
+	supportsFIM: false,
+	supportsVision: true,
+	specialToolFormat: 'openai-style',
+	downloadable: { sizeGb: 'not-known' },
+	supportsSystemMessage: 'system-role',
+	reasoningCapabilities: { supportsReasoning: true, canTurnOffReasoning: false, canIOReasoning: true, reasoningSlider: { type: 'effort_slider', values: ['low', 'high', 'max'], default: 'high' } },
+};
+
 const mistralModelOptions = { // https://mistral.ai/products/la-plateforme#pricing https://docs.mistral.ai/getting-started/models/models_overview/#premier-models
+	'mistral-5-flash': mistral5Flash,
+	'mistral-5-nano': mistral5Nano,
 	'mistral-large-4': mistralLarge4,
 	'mistral-large-4-0': mistralLarge4,
 	'mistral-large-latest': {
@@ -2027,7 +2181,16 @@ const mistralModelOptions = { // https://mistral.ai/products/la-plateforme#prici
 
 const mistralSettings: VoidStaticProviderInfo = {
 	modelOptions: mistralModelOptions,
-	modelOptionsFallback: (modelName) => { return null; },
+	modelOptionsFallback: (modelName) => {
+		const lower = modelName.toLowerCase();
+		if (lower.includes('mistral-5-flash') || lower.includes('mistral5-flash')) {
+			return { modelName, recognizedModelName: 'mistral-5-flash', ...mistral5Flash };
+		}
+		if (lower.includes('mistral-5-nano') || lower.includes('mistral5-nano')) {
+			return { modelName, recognizedModelName: 'mistral-5-nano', ...mistral5Nano };
+		}
+		return null;
+	},
 	providerReasoningIOSettings: {
 		input: { includeInPayload: openAICompatIncludeInPayloadReasoning },
 	},
@@ -2226,8 +2389,51 @@ const ollamaModelOptions = {
 export const ollamaRecommendedModels = ['qwen2.5-coder:1.5b', 'llama3.1', 'qwq', 'deepseek-r1', 'devstral:latest'] as const satisfies (keyof typeof ollamaModelOptions)[];
 
 
+// Локальные открытые модели (Ollama / vLLM / LM Studio): свои профили до общей ветки qwen4 -> qwen4Max,
+// иначе Qwen4-35B-A3B получил бы облачную цену, окно 128K и не имел бы зрения. По сводке 07.12–10.12.2026,
+// 12.12.2026, 19.12.2026, 23.12.2026. Живьём локально не запускались.
+const localQwen4_35bA3b: VibeideStaticModelInfo = {
+	contextWindow: 1_048_576,
+	reservedOutputTokenSpace: null,
+	cost: { input: 0, output: 0 },
+	downloadable: { sizeGb: 'not-known' },
+	supportsFIM: false,
+	supportsVision: true,
+	supportsSystemMessage: 'system-role',
+	specialToolFormat: 'openai-style',
+	reasoningCapabilities: { supportsReasoning: true, canTurnOffReasoning: true, canIOReasoning: true, openSourceThinkTags: ['<think>', '</think>'] },
+};
+
+const localMiniCPM5_15bA2_5b: VibeideStaticModelInfo = {
+	contextWindow: 524_288,
+	reservedOutputTokenSpace: null,
+	cost: { input: 0, output: 0 },
+	downloadable: { sizeGb: 'not-known' },
+	supportsFIM: false,
+	supportsSystemMessage: 'system-role',
+	specialToolFormat: 'openai-style',
+	reasoningCapabilities: false,
+};
+
+const localOpenWeightsProfiles: ReadonlyArray<readonly [RegExp, string, VibeideStaticModelInfo]> = [
+	[/qwen4[-_.]?35b|qwen4:35b/, 'qwen4-35b-a3b', localQwen4_35bA3b],
+	[/minicpm[-_.]?5/, 'minicpm5-15b-a2.5b', localMiniCPM5_15bA2_5b],
+];
+
+const localOpenWeightsFallback = (modelName: string): (VibeideStaticModelInfo & { modelName: string; recognizedModelName: string }) | undefined => {
+	const lower = modelName.toLowerCase();
+	for (const [pattern, recognizedModelName, profile] of localOpenWeightsProfiles) {
+		if (pattern.test(lower)) {
+			return { modelName, recognizedModelName, ...profile };
+		}
+	}
+	return undefined;
+};
+
 const vLLMSettings: VoidStaticProviderInfo = {
 	modelOptionsFallback: (modelName) => {
+		const local = localOpenWeightsFallback(modelName);
+		if (local) { return local; }
 		// Explicit zero cost: local inference is free, so the recognized sibling's cloud price must not leak in.
 		const fallback = extensiveModelOptionsFallback(modelName, { downloadable: { sizeGb: 'not-known' }, cost: { input: 0, output: 0 } });
 		// vLLM is OpenAI-compatible, so all models should support tool calling via OpenAI-style format
@@ -2246,6 +2452,8 @@ const vLLMSettings: VoidStaticProviderInfo = {
 
 const lmStudioSettings: VoidStaticProviderInfo = {
 	modelOptionsFallback: (modelName) => {
+		const local = localOpenWeightsFallback(modelName);
+		if (local) { return local; }
 		// Explicit zero cost: local inference is free, so the recognized sibling's cloud price must not leak in.
 		const fallback = extensiveModelOptionsFallback(modelName, { downloadable: { sizeGb: 'not-known' }, contextWindow: 4_096, cost: { input: 0, output: 0 } });
 		// LM Studio is OpenAI-compatible, so all models should support tool calling via OpenAI-style format
@@ -2263,6 +2471,8 @@ const lmStudioSettings: VoidStaticProviderInfo = {
 
 const ollamaSettings: VoidStaticProviderInfo = {
 	modelOptionsFallback: (modelName) => {
+		const local = localOpenWeightsFallback(modelName);
+		if (local) { return local; }
 		// Explicit zero cost: local inference is free, so the recognized sibling's cloud price must not leak in.
 		const fallback = extensiveModelOptionsFallback(modelName, { downloadable: { sizeGb: 'not-known' }, cost: { input: 0, output: 0 } });
 		// Ollama is OpenAI-compatible, so all models should support tool calling via OpenAI-style format

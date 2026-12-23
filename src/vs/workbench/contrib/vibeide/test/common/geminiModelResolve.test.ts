@@ -6,6 +6,7 @@
 import * as assert from 'assert';
 import { geminiModelOptions, getModelCapabilities, getReservedOutputTokenSpace } from '../../common/modelCapabilities.js';
 import { deprecationStatus, retiredForAutoPick } from '../../common/modelDeprecation.js';
+import { deprecationShortLabel } from '../../common/modelDeprecationText.js';
 import { effectiveCost } from '../../common/modelPriceSchedule.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 
@@ -127,27 +128,38 @@ suite('Gemini — model resolution, pricing and thinking levels', () => {
 		);
 	});
 
-	/** Время передаётся параметром: тест не зависит от того, в какой день он запущен */
-	test('Gemini 4 Argon: вводная цена до конца 30.11.2026, с 01.12.2026 вдвое выше', () => {
+	/**
+	 * Argon снят 15.12.2026 и с 12.01.2027 получает запись кэша 1.25× входа (по сводке 12.12.2026, 15.12.2026, 23.12.2026).
+	 * Время передаётся параметром: тест не зависит от того, в какой день он запущен
+	 */
+	test('Gemini 4 Argon: цена $4/$20, с 12.01.2027 запись кэша 1.25× входа, с 15.12.2026 снят с заменой на Carbon', () => {
 		const argon = geminiModelOptions['gemini-4-argon'];
 		// Литеральные типы `as const` расширены: цена до и цена после — разные литералы одного вида
-		const priceAt = (instant: string) => effectiveCost<{ input: number; output: number; cache_read: number }>(argon.cost, argon.costSchedule.validUntil, argon.costSchedule.after, Date.parse(instant));
+		const priceAt = (instant: string) => effectiveCost<{ input: number; output: number; cache_read: number; cache_write?: number }>(argon.cost, argon.costSchedule.validUntil, argon.costSchedule.after, Date.parse(instant));
 		assert.deepStrictEqual(
-			[priceAt('2026-10-21T12:00:00Z'), priceAt('2026-11-30T23:59:59Z'), priceAt('2026-12-01T00:00:00Z')],
+			[priceAt('2026-12-23T12:00:00Z'), priceAt('2027-01-11T23:59:59Z'), priceAt('2027-01-12T00:00:00Z')],
 			[
-				{ input: 2.00, output: 10.00, cache_read: 0.10 },
-				{ input: 2.00, output: 10.00, cache_read: 0.10 },
 				{ input: 4.00, output: 20.00, cache_read: 0.20 },
+				{ input: 4.00, output: 20.00, cache_read: 0.20 },
+				{ input: 4.00, output: 20.00, cache_read: 0.20, cache_write: 5.00 },
 			],
 		);
+		assert.deepStrictEqual(
+			[deprecationStatus(argon.deprecation, Date.parse('2026-12-14T00:00:00Z')), deprecationStatus(argon.deprecation, Date.parse('2026-12-16T00:00:00Z'))],
+			[
+				{ severity: 'soon', daysLeft: 1, replacedBy: 'gemini-4-carbon', note: 'с 15.12.2026 запросы обслуживает Gemini 4 Carbon (по сводке 15.12.2026)' },
+				{ severity: 'retired', daysLeft: -1, replacedBy: 'gemini-4-carbon', note: 'с 15.12.2026 запросы обслуживает Gemini 4 Carbon (по сводке 15.12.2026)' },
+			],
+		);
+		assert.strictEqual(retiredForAutoPick(caps('gemini', 'gemini-4-argon'), Date.parse('2026-12-23T00:00:00Z')), true);
 	});
 
 	/**
 	 * Flash 3.7 и 3.5 вендор снял с выбора 08.10.2026 (ai.google.dev: deprecations, changelog, сверено 22.10.2026)
 	 * Адрес не выключен, запросы сами уходят на замену, даты выключения нет — поэтому отметка «снимается» без даты и с заменой
-	 * 2.5 вендор объявлением не снимал, 3.6 и 3.8 — действующие: отметки у них быть не должно
+	 * 2.5 Pro получил замену 3.8 Flash без даты, 2.5 Flash вендор объявлением не снимал, 3.6 и 3.8 — действующие
 	 */
-	test('Flash 3.7 и 3.5: отметка «снимается» с заменой и без даты, автовыбор их не исключает', () => {
+	test('Flash 3.7 и 3.5: отметка «снимается» с заменой и без даты, автовыбор их не исключает; у 2.5 Pro замена 3.8 Flash', () => {
 		const statusOf = (model: string) => deprecationStatus(caps('gemini', model).deprecation, Date.parse('2026-10-22T00:00:00Z'));
 		assert.deepStrictEqual(
 			['gemini-3.7-flash', 'gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-2.5-pro'].map(statusOf),
@@ -157,10 +169,11 @@ suite('Gemini — model resolution, pricing and thinking levels', () => {
 				undefined,
 				undefined,
 				undefined,
-				undefined,
+				{ severity: 'announced', replacedBy: 'gemini-3.8-flash', note: 'вендор направляет запросы 2.5 Pro на 3.8 Flash' },
 			],
 		);
 		assert.strictEqual(retiredForAutoPick(caps('gemini', 'gemini-3.7-flash'), Date.parse('2026-10-22T00:00:00Z')), false);
+		assert.strictEqual(deprecationShortLabel(statusOf('gemini-2.5-pro')!, undefined), 'снимается вендором');
 	});
 
 	test('every paid Gemini profile has a non-zero price', () => {
@@ -204,6 +217,51 @@ suite('Gemini — model resolution, pricing and thinking levels', () => {
 		assert.deepStrictEqual(
 			[caps('ollama', 'deepseek-r1').cost, caps('ollama', 'qwen2.5-coder:1.5b').cost],
 			[{ input: 0, output: 0 }, { input: 0, output: 0 }],
+		);
+	});
+
+	/**
+	 * Helium (GA 18.12.2026) и Carbon: у обоих своя цена и запас вывода; с 12.01.2027 запись кэша 1.25× входа.
+	 * Helium — пять уровней мышления с умолчанием high, Carbon — три уровня с medium.
+	 */
+	test('Gemini Helium и Carbon: цены, окна, уровни и будущая запись кэша', () => {
+		const helium = caps('gemini', 'gemini-helium');
+		const carbon = caps('gemini', 'gemini-4-carbon');
+		assert.deepStrictEqual(
+			[
+				shape('gemini', 'gemini-helium'),
+				shape('openRouter', 'google/gemini-helium'),
+				shape('gemini', 'gemini-4-carbon'),
+				shape('gemini', 'gemini-4-unknown'),
+				helium.contextWindow,
+				carbon.contextWindow,
+			],
+			[
+				{ recognized: 'gemini-helium', cost: { input: 1.50, output: 7.50 }, effort: { values: ['minimal', 'low', 'medium', 'high', 'xhigh'], default: 'high' } },
+				{ recognized: 'gemini-helium', cost: { input: 1.50, output: 7.50 }, effort: { values: ['minimal', 'low', 'medium', 'high', 'xhigh'], default: 'high' } },
+				{ recognized: 'gemini-4-carbon', cost: { input: 4.00, output: 20.00 }, effort: { values: ['low', 'medium', 'high'], default: 'medium' } },
+				{ recognized: 'gemini-4-carbon', cost: { input: 4.00, output: 20.00 }, effort: { values: ['low', 'medium', 'high'], default: 'medium' } },
+				1_048_576,
+				1_048_576,
+			],
+		);
+		const priceAt = (id: 'gemini-helium' | 'gemini-4-carbon', instant: string) => {
+			const p = geminiModelOptions[id] as { cost: { input: number; output: number; cache_write?: number }; costSchedule: { validUntil: string; after: { input: number; output: number; cache_write?: number } } };
+			return effectiveCost(p.cost, p.costSchedule.validUntil, p.costSchedule.after, Date.parse(instant));
+		};
+		assert.deepStrictEqual(
+			[
+				priceAt('gemini-helium', '2027-01-11T23:59:59Z'),
+				priceAt('gemini-helium', '2027-01-12T00:00:00Z'),
+				priceAt('gemini-4-carbon', '2027-01-11T23:59:59Z'),
+				priceAt('gemini-4-carbon', '2027-01-12T00:00:00Z'),
+			],
+			[
+				{ input: 1.50, output: 7.50 },
+				{ input: 1.50, output: 7.50, cache_write: 1.875 },
+				{ input: 4.00, output: 20.00 },
+				{ input: 4.00, output: 20.00, cache_write: 5.00 },
+			],
 		);
 	});
 });
