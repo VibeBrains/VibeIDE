@@ -60,6 +60,8 @@ import { approvalTypeOfBuiltinToolName } from '../common/prompt/tools/index.js';
 import { BranchMessageShape, resolveBranchCutoff } from '../common/threadBranching.js';
 import { IVibeHooksService } from '../common/hooks/vibeHookTypes.js';
 import { toolMatchesPlanHints, resolveToolClass } from '../common/planToolDrift.js';
+import { actionTargetOf, detectPlanGoalDrift } from '../common/planGoalDrift.js';
+import { chatImageAttachmentFromMcpImage } from '../common/mcpImageResult.js';
 import { promptCacheKeyOf } from '../common/promptCacheKey.js';
 import { SECRET_DISABLED_RULES_SETTING, secretNoticeScopeOf } from '../common/secretNotice.js';
 import { IVibeSpecsService } from './vibeSpecsService.js';
@@ -124,13 +126,15 @@ import { IVibeVerifyGateService } from './vibeVerifyGateService.js';
 import { decideVerifyGate } from '../common/verifyGatePolicy.js';
 import { IVibeTurnChecksService } from './vibeTurnChecksService.js';
 import { decideTurnChecks, evaluateTurnChecks, renderTurnChecksCorrective, TurnCheckResult, TurnChecksDecision } from '../common/agentTurnChecks.js';
-import { designHookNudge, EMPTY_TURN_NUDGE, QUESTION_NUDGE, slopGateNudge, TEXT_TURN_NUDGE, unparsedToolCallNudge, verifyGateNudge, XML_COMPLETE_HINT, XML_REPAIR_NUDGE } from '../common/agentNudges.js';
+import { designHookNudge, EMPTY_TURN_NUDGE, goalDriftNudge, QUESTION_NUDGE, slopGateNudge, TEXT_TURN_NUDGE, unparsedToolCallNudge, verifyGateNudge, XML_COMPLETE_HINT, XML_REPAIR_NUDGE } from '../common/agentNudges.js';
 import { breakerName, IVibeCircuitBreakerService, PROTECTIVE_BREAKERS } from '../common/agentCircuitBreakers.js';
 import { DesignHookMode, decideDesignHook, floorFindings, touchesUi } from '../common/designReview/designHookPolicy.js';
 import { Finding, ViewportLabel, mergeViewportFindings, reviewDesign, summarize } from '../common/designReview/designSlopRules.js';
 import { IVibeDesignScanService } from './designReview/vibeDesignScanService.js';
 import { IVibeDesignContextService } from './designContext/vibeDesignContextService.js';
 import { IVibeTextSlopService } from '../common/textSlop/vibeTextSlopService.js';
+import { IVibeLoopDetectorService } from './vibeLoopDetectorService.js';
+import { IVibeDeadMansSwitchService } from './vibeDeadMansSwitchService.js';
 
 /**
  * File-mutating builtin tools — used by the VERIFY-GATE edit-guard: a run that only touched these
@@ -1054,6 +1058,8 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 	// model issues the SAME tool with identical args repeatedly (observed: glob **/* ~10× in a row),
 	// the result never changes — we nudge it to change approach. (threadId -> last N signatures)
 	private readonly _recentToolSigs: Map<string, string[]> = new Map();
+	/** Goal-drift nudge already shown to the model: `threadId:planIdx:kind:tool:target:server` (one per plan). */
+	private readonly _goalDriftNudged = new Set<string>();
 	private static readonly TOOL_LOOP_WINDOW = 6;
 	private static readonly TOOL_LOOP_THRESHOLD = 3;
 	private static readonly TOOL_LOOP_ESCALATE_THRESHOLD = 5;
@@ -1297,6 +1303,8 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 		@IVibeDynamicProvidersService private readonly _dynamicProvidersService: IVibeDynamicProvidersService,
 		@IChatJournalService private readonly _chatJournal: IChatJournalService,
 		@IVibePromptGuardService private readonly _promptGuard: IVibePromptGuardService,
+		@IVibeLoopDetectorService private readonly _loopDetector: IVibeLoopDetectorService,
+		@IVibeDeadMansSwitchService private readonly _deadMansSwitch: IVibeDeadMansSwitchService,
 		@IInstantiationService instantiationService: IInstantiationService,
 	) {
 		super();
@@ -1992,6 +2000,9 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 
 		const callThisToolFirst: ToolMessage<ToolName> = lastMsg;
 
+		this._deadMansSwitch.includeInTimer(threadId);
+		this._deadMansSwitch.approve(threadId);
+
 		this._wrapRunAgentToNotify(
 			this._runChatAgent({ callThisToolFirst, threadId, ...this._currentModelSelectionProps() })
 			, threadId
@@ -2016,6 +2027,7 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 		// A refused action ends the run by a person's decision, not by the agent finishing its task
 		this._abortedRuns.add(threadId);
 		this._setStreamState(threadId, undefined);
+		this._deadMansSwitch.stop(threadId);
 	}
 
 	// Plan management methods
@@ -2210,6 +2222,9 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 		// CRITICAL: Invalidate plan cache so checkPlanGenerated() sees the updated approvalState
 		this._planCache.delete(opts.threadId);
 
+		this._deadMansSwitch.includeInTimer(opts.threadId);
+		this._deadMansSwitch.approve(opts.threadId);
+
 		this._wrapRunAgentToNotify(
 			this._runChatAgent({ threadId: opts.threadId, ...this._currentModelSelectionProps() }),
 			opts.threadId,
@@ -2234,6 +2249,7 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 			approvalState: 'aborted'
 		};
 		this._editMessageInThread(opts.threadId, opts.messageIdx, updatedPlan);
+		this._deadMansSwitch.stop(opts.threadId);
 		if (this._auditLogService.isEnabled()) {
 			void this._auditLogService.append({
 				ts: Date.now(),
@@ -3515,6 +3531,8 @@ Output ONLY the JSON, no other text. Start with { and end with }.`;
 								this._addMessageToThread(threadId, withBrief);
 								// CRITICAL: Invalidate cache immediately so subsequent checks see the new plan
 								this._planCache.delete(threadId);
+								// Waiting for plan approval is not a dead man's switch event
+								this._deadMansSwitch.excludeFromTimer(threadId);
 								// CRITICAL: Stop execution immediately - set state to idle (don't abort which adds messages)
 								// NOTE: The flag will be checked in the main execution loop
 								this._setStreamState(threadId, { isRunning: 'idle', interrupt: 'not_needed' });
@@ -3567,6 +3585,7 @@ Output ONLY the JSON, no other text. Start with { and end with }.`;
 	async abortRunning(threadId: string) {
 		const thread = this.state.allThreads[threadId];
 		if (!thread) { return; } // should never happen
+		this._deadMansSwitch.stop(threadId);
 		// The agent holds the turn: it is asked to stop, and what it wrote so far is already in the thread
 		if (thread.acpAgent) {
 			this._suppressStopSound(threadId);
@@ -4258,6 +4277,34 @@ Output ONLY the JSON, no other text. Start with { and end with }.`;
 		return resultStr + nudge;
 	}
 
+	/**
+	 * Compares the executed tool call with the approved persistent task plan and appends a goal-drift
+	 * nudge to the result the model reads. One nudge per (plan, kind, tool, target).
+	 */
+	private _maybeAppendGoalDriftNudge(threadId: string, toolName: string, toolParams: unknown, mcpServerName: string | undefined, resultStr: string): string {
+		const planInfo = this._getCurrentPlan(threadId, false);
+		if (!planInfo || (planInfo.plan.approvalState !== 'approved' && planInfo.plan.approvalState !== 'executing')) {
+			return resultStr;
+		}
+		const mcpTool = mcpServerName ? this._mcpService.getMCPTools()?.find(t => t.name === toolName) : undefined;
+		const finding = detectPlanGoalDrift({
+			toolName,
+			target: actionTargetOf(toolName, toolParams),
+			mcpServerName,
+			originalToolName: mcpTool?.originalName,
+		}, planInfo.plan);
+		if (!finding) {
+			return resultStr;
+		}
+		const key = `${threadId}:${planInfo.planIdx}:${finding.kind}:${finding.toolName}:${finding.target ?? ''}:${finding.mcpServerName ?? ''}`;
+		if (this._goalDriftNudged.has(key)) {
+			return resultStr;
+		}
+		this._goalDriftNudged.add(key);
+		vibeLog.warn('goalDrift', 'tool action falls outside the task plan', { tool: finding.toolName, kind: finding.kind, target: finding.target ?? null, steps: finding.stepNumbers });
+		return `${resultStr}\n\n${goalDriftNudge(finding)}`;
+	}
+
 	private _runToolCall = async (
 		threadId: string,
 		requestedToolName: ToolName,
@@ -4660,6 +4707,9 @@ Output ONLY the JSON, no other text. Start with { and end with }.`;
 				throw new Error(preHooks.agentMessage ?? 'Действие остановлено проверкой проекта.');
 			}
 
+			// Session-level loop detector: its events feed the bridge and safety notifications.
+			this._loopDetector.recordAction(threadId, { type: String(toolName), target: actionTargetOf(String(toolName), toolParams) ?? '' });
+
 			if (isBuiltInTool) {
 				// preapproved приходит только из approveLatestToolRequest: карточку видел человек и нажал кнопку
 				const { result, interruptTool } = await this._toolsService.callTool[toolName](toolParams as never, { humanApproved: opts.preapproved });
@@ -4812,6 +4862,18 @@ Output ONLY the JSON, no other text. Start with { and end with }.`;
 			return {};
 		}
 
+		// MCP image result: keep the picture as a chat attachment so the thread renders it and its preview
+		let toolImages: ChatImageAttachment[] | undefined;
+		if (!isBuiltInTool && typeof toolResult === 'object' && toolResult !== null) {
+			const mcpResult = toolResult as RawMCPToolCall;
+			if (mcpResult.event === 'image') {
+				const attachment = chatImageAttachmentFromMcpImage(mcpResult.image, { idPrefix: toolId, toolName: String(toolName), index: 0 });
+				if (attachment) {
+					toolImages = [attachment];
+				}
+			}
+		}
+
 		// Web pages, search snippets and replies of MCP servers are text somebody else wrote
 		// The same guard as the file read, applied to the string the model gets: one place covers every MCP server
 		// A tool that carries external text is framed first; a finding still puts a line in front of the frame
@@ -4838,6 +4900,9 @@ Output ONLY the JSON, no other text. Start with { and end with }.`;
 			toolResultStr = this._maybeAppendToolLoopNudge(threadId, toolName, toolParams, toolResultStr);
 		}
 
+		// Goal drift: the action is checked against the approved task plan (a nudge, not a block).
+		toolResultStr = this._maybeAppendGoalDriftNudge(threadId, String(toolName), toolParams, mcpServerName, toolResultStr);
+
 		// 5. add to history and keep going
 		// run_command / run_nl_command "time out" by KILLING the foreground terminal — output is partial and
 		// the step did NOT finish, so the diagnostic trace must not report ok:true (roadmap rc). Persistent /
@@ -4848,7 +4913,7 @@ Output ONLY the JSON, no other text. Start with { and end with }.`;
 		const _toolOk = !_foregroundTerminalTimedOut;
 		vibeLog.debug('toolExec', 'done', { tool: toolName, ms: Date.now() - _toolExecStartMs, ok: _toolOk }); recordChatTrace('toolExec:done', { tool: toolName, ms: Date.now() - _toolExecStartMs, ok: _toolOk });
 		this._auditToolCall('tool_call:done', { toolName, params: toolParams as Record<string, unknown> | undefined, mcpServerName }, _toolOk, threadId, Date.now() - _toolExecStartMs, { toolCallId: toolId, spanId: toolSpanId });
-		this._updateLatestTool(threadId, { role: 'tool', type: 'success', params: toolParams, result: toolResult, name: toolName, content: toolResultStr, id: toolId, rawParams: opts.unvalidatedToolParams, mcpServerName });
+		this._updateLatestTool(threadId, { role: 'tool', type: 'success', params: toolParams, result: toolResult, name: toolName, content: toolResultStr, id: toolId, rawParams: opts.unvalidatedToolParams, mcpServerName, images: toolImages });
 		this._agentActivityLog.logFinished(toolActivityLabel);
 		// What this result will cost from here on. Measured after compression and hook notes, because
 		// that is the string the model actually carries — the raw one was never sent.
@@ -5399,6 +5464,7 @@ Output ONLY the JSON, no other text. Start with { and end with }.`;
 			// Existing active plan found - check if it's pending
 			if (existingPlanInfo.plan.approvalState === 'pending') {
 				planWasGenerated = true;
+				this._deadMansSwitch.excludeFromTimer(threadId);
 				// A pre-existing pending plan blocks this NEW user message. Surface the gate
 				// (inline error + "Сбросить план и продолжить" button + toast) immediately, so the
 				// user recovers WITHOUT a window reload or waiting out the 120s submit-watchdog.
@@ -7043,6 +7109,8 @@ Output ONLY the JSON, no other text. Start with { and end with }.`;
 								severity: Severity.Info,
 								message: localize('vibeide.chatThread.rateLimitAutoWait', 'Провайдер взял паузу (лимит запросов) на {0}с — продолжу автоматически (попытка {1} из {2}).', String(waitSec), String(streak + 1), String(waitMaxRetries)),
 							});
+							// Rate-limit pause is not a dead man's switch event
+							this._deadMansSwitch.excludeFromTimer(threadId);
 							this._scheduleRunRestart(threadId, waitSec * 1000, () => {
 								// Resume only if the user hasn't already restarted the thread manually.
 								if (this.streamState[threadId]?.isRunning === undefined) {
@@ -9247,7 +9315,23 @@ We only need to do it for files that were edited since `from`, ie files between 
 		this._abortedRuns.delete(threadId);
 		this._sendsSinceAnswer.delete(threadId);
 		this._lastFailureSinceAnswer.delete(threadId);
+		this._trackRunSafety(threadId, run);
 		this._runsInFlight.track(threadId, run);
+	}
+
+	/**
+	 * Dead man's switch for a running session: the timer runs while the agent works and is
+	 * stopped when the run ends, except when it waits for a tool approval (`awaiting_user`).
+	 */
+	private _trackRunSafety(threadId: string, run: Promise<void>): void {
+		this._deadMansSwitch.includeInTimer(threadId);
+		this._deadMansSwitch.start(threadId);
+		const settle = () => {
+			if (this.streamState[threadId]?.isRunning !== 'awaiting_user') {
+				this._deadMansSwitch.stop(threadId);
+			}
+		};
+		run.then(settle, settle);
 	}
 
 	/**
@@ -9303,7 +9387,9 @@ We only need to do it for files that were edited since `from`, ie files between 
 
 	/** Start the agent loop as a continuation of the current run: tracked, but not a fresh start */
 	private _continueRun(threadId: string): void {
-		this._runsInFlight.track(threadId, this._runChatAgent({ threadId, ...this._currentModelSelectionProps() }));
+		const run = this._runChatAgent({ threadId, ...this._currentModelSelectionProps() });
+		this._trackRunSafety(threadId, run);
+		this._runsInFlight.track(threadId, run);
 	}
 
 	private _wrapRunAgentToNotify(p: Promise<void>, threadId: string) {
@@ -10547,6 +10633,13 @@ We only need to do it for files that were edited since `from`, ie files between 
 		this._fileReadCache.delete(threadId);
 		this._fileReadCacheLRU.delete(threadId);
 		this._recentToolSigs.delete(threadId);
+		for (const key of this._goalDriftNudged) {
+			if (key.startsWith(`${threadId}:`)) {
+				this._goalDriftNudged.delete(key);
+			}
+		}
+		this._loopDetector.resetSession(threadId);
+		this._deadMansSwitch.stop(threadId);
 		this._threadDrafts.delete(threadId);
 		delete this._suppressPlanOnceByThread[threadId];
 		delete this.streamState[threadId];

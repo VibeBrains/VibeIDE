@@ -17,6 +17,8 @@ export type ToolMessage<T extends ToolName> = {
 	id: string;
 	rawParams: RawToolParamsObj;
 	mcpServerName: string | undefined; // the server name at the time of the call
+	/** Images returned by an MCP tool (`mcp_tool_result` with image content), rendered in the thread. */
+	images?: ChatImageAttachment[];
 	pinned?: boolean; // pin-context: honored by budget-fill truncation; setter (UI) pending
 } & (
 		// in order of events:

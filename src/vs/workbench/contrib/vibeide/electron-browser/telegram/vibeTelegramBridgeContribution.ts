@@ -164,7 +164,7 @@ export class VibeTelegramBridgeContribution extends Disposable implements IWorkb
 		this._register(this._chatThreadService.onDidChangeStreamState(e => this._onAttentionStreamState(e.threadId)));
 		this._register(this._chatThreadService.onDidDeleteThread(threadId => this._attention.reset(threadId)));
 		this._register(this._chatThreadService.onDidStopByGuard(e => this._notifyAttention(e.guard === 'loop' ? 'loopStopped' : 'toolErrorsStopped', e.threadId)));
-		// Детектор петель и сторож пока никто не кормит (у `recordAction` и `start` нет вызовов), подписка ждёт их
+		// Детектор петель и сторож кормит chatThreadService (`recordAction`, `start`/`approve`/`stop`), события идут во внимание
 		this._register(loopDetector.onLoopDetected(e => this._notifyAttention('loopStopped', e.sessionId)));
 		this._register(deadMansSwitch.onAgentPaused(e => this._notifyAttention('agentPaused', e.taskId)));
 		this._register(deadMansSwitch.onAgentResumed(e => this._attention.reset(e.taskId)));

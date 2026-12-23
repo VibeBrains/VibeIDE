@@ -3803,6 +3803,8 @@ const GenericToolWrapper = ({ toolMessage, threadId }: WrapperProps<string>) => 
 	componentParams.info = !isBuiltin && !toolMessage.mcpServerName ? 'MCP-инструмент не найден' : undefined;
 
 	const appResourceUri = toolMessage.type === 'success' && toolMessage.mcpServerName ? mcpService.getAppResourceUri(toolMessage.mcpServerName, toolMessage.name) : undefined;
+	// Images returned by an MCP tool: the same preview renderer as user attachments (grid + lightbox)
+	const toolImages = toolMessage.type === 'success' && toolMessage.images && toolMessage.images.length > 0 ? toolMessage.images : undefined;
 
 	if (toolMessage.type === 'success' && appResourceUri && toolMessage.mcpServerName) {
 		const result = toolMessage.result as { callResult?: IVibeMcpAppData['callResult'] } | null;
@@ -3815,6 +3817,9 @@ const GenericToolWrapper = ({ toolMessage, threadId }: WrapperProps<string>) => 
 			threadId,
 		};
 		componentParams.children = <ToolChildrenWrapper>
+			{toolImages && <div className='px-0.5 py-2'>
+				<ImageMessageRenderer images={toolImages} />
+			</div>}
 			<McpAppFrame data={appData} callId={toolMessage.id} />
 		</ToolChildrenWrapper>;
 		return <ToolHeaderWrapper {...componentParams} isOpen={true} />;
@@ -3834,11 +3839,12 @@ const GenericToolWrapper = ({ toolMessage, threadId }: WrapperProps<string>) => 
 		const { result } = toolMessage;
 		if (result) {
 			const resultStr = mcpService.stringifyResult(result);
-			// Check if result is text (not JSON) - text events return plain text, others return JSON
-			// Type guard: check if result has 'event' property and it's 'text'
-			const isTextResult = typeof result === 'object' && result !== null && (result as Readonly<Record<string, unknown>>).event === 'text';
-			// If it's text, display as markdown; otherwise display as JSON code block
-			const displayContent = isTextResult ? resultStr : `\`\`\`json\n${resultStr}\n\`\`\``;
+			// Check if result is text or image (not JSON) - those events return plain text, others return JSON
+			// Type guard: check if result has 'event' property and it's 'text' or 'image'
+			const resultEvent = typeof result === 'object' && result !== null ? (result as Readonly<Record<string, unknown>>).event : undefined;
+			const isPlainResult = resultEvent === 'text' || resultEvent === 'image';
+			// If it's text or image, display as markdown; otherwise display as JSON code block
+			const displayContent = isPlainResult ? resultStr : `\`\`\`json\n${resultStr}\n\`\`\``;
 			componentParams.children = <ToolChildrenWrapper>
 				<SmallProseWrapper>
 					<ChatMarkdownRender
@@ -3848,6 +3854,9 @@ const GenericToolWrapper = ({ toolMessage, threadId }: WrapperProps<string>) => 
 						isLinkDetectionEnabled={true}
 					/>
 				</SmallProseWrapper>
+				{toolImages && <div className='px-0.5 py-2'>
+					<ImageMessageRenderer images={toolImages} />
+				</div>}
 			</ToolChildrenWrapper>;
 		}
 	}
@@ -3860,7 +3869,7 @@ const GenericToolWrapper = ({ toolMessage, threadId }: WrapperProps<string>) => 
 		</BottomChildren>;
 	}
 
-	return <ToolHeaderWrapper {...componentParams} />;
+	return <ToolHeaderWrapper {...componentParams} isOpen={toolImages ? true : undefined} />;
 
 };
 

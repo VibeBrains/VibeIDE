@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { localize } from '../../../../nls.js';
+import type { PlanGoalDriftFinding } from './planGoalDrift.js';
 
 /**
  * Service messages the agent loop sends the model as a user turn (`isSyntheticNudge`)
@@ -22,6 +23,24 @@ export function nudgeHeadlineOf(text: string): string {
 	const colon = firstLine.indexOf(':');
 	const label = (colon > 0 ? firstLine.slice(0, colon) : firstLine).trim();
 	return label.length > NUDGE_HEADLINE_MAX_CHARS ? `${label.slice(0, NUDGE_HEADLINE_MAX_CHARS - 1)}…` : label;
+}
+
+/** The action executed by the agent falls outside the approved task plan (see `planGoalDrift.ts`) */
+export function goalDriftNudge(finding: PlanGoalDriftFinding): string {
+	let why: string;
+	switch (finding.kind) {
+		case 'tool-outside-plan':
+			why = `инструмент «${finding.toolName}» не предусмотрен планом (в плане: ${finding.plannedTools.length > 0 ? finding.plannedTools.join(', ') : 'инструменты не перечислены'})`;
+			break;
+		case 'file-outside-plan':
+			why = `файл «${finding.target ?? '?'}» не входит в файлы плана (в плане: ${finding.plannedFiles.join(', ')})`;
+			break;
+		case 'mcp-outside-allowlist':
+			why = `MCP-инструмент «${finding.toolName}»${finding.mcpServerName ? ` сервера «${finding.mcpServerName}»` : ''} вне разрешённых планом`;
+			break;
+	}
+	const steps = finding.stepNumbers.length > 0 ? `шаг(и) ${finding.stepNumbers.join(', ')}` : 'план';
+	return `⚠️ ДРЕЙФ ЦЕЛИ: ${why}. Действие расходится с планом задачи (${steps}). Вернись к следующему шагу плана и не расширяй работу самовольно. Если без этого действия задачу не выполнить — назови причину одной строкой и продолжи; если это шаг в сторону — остановись и вернись к плану.`;
 }
 
 /** The project's verify command failed after the agent changed files */

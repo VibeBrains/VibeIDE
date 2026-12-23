@@ -1161,7 +1161,7 @@ class MCPService extends Disposable implements IMCPService {
 		if (result.event === 'text') {
 			toolResultStr = result.text;
 		} else if (result.event === 'image') {
-			toolResultStr = `[Image: ${result.image.mimeType}]`;
+			toolResultStr = `[Изображение: ${result.image.mimeType}]`;
 		} else if (result.event === 'audio') {
 			toolResultStr = `[Audio content]`;
 		} else if (result.event === 'resource') {

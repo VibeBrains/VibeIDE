@@ -183,7 +183,7 @@ class VibeDeadMansSwitchService extends Disposable implements IVibeDeadMansSwitc
 					taskId,
 					reason: localize(
 						'vibeDMSTimeout',
-						'Agent paused: no confirmation received for {0} minutes. Click Approve to continue or Cancel to stop.',
+						'подтверждения нет {0} мин. Нажмите «Одобрить», чтобы продолжить, или «Отмена», чтобы остановить.',
 						Math.round(this._timeoutMs / 60000)
 					)
 				});

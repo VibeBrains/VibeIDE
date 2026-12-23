@@ -29,6 +29,7 @@ import { describeUnansweredInput, parseInputRequired, withInputResponses } from 
 import { describeProtocolMismatch, MAX_INPUT_ROUNDS, McpInputAnswer, McpInputAsk, planInputRequests } from '../common/mcpElicitation.js';
 import { filterToolsWithValidHeaders } from '../common/mcpHeaderAnnotation.js';
 import { MCP_TOOL_TIMEOUT_SEC_SETTING, mcpToolTimeoutMs } from '../common/mcpToolTimeout.js';
+import { toResponseImageMime } from '../common/mcpImageResult.js';
 
 /** Сколько ждать человека, прежде чем снять вопрос и отпустить вызов инструмента. */
 const INPUT_REQUEST_TIMEOUT_MS = 5 * 60 * 1000;
@@ -820,9 +821,23 @@ export class MCPChannel extends Disposable implements IServerChannel {
 		// 	// handle audio response
 		// }
 
-		// if (returnValue.type === 'image') {
-		// 	// handle image response
-		// }
+		if (returnValue?.type === 'image') {
+			// image result: the chat renders it from the attachment built in chatThreadService
+			if (response.isError) {
+				throw new Error(`Инструмент «${toolName}» завершился ошибкой и вернул изображение`);
+			}
+			const mimeType = toResponseImageMime(returnValue.mimeType ?? '');
+			if (!mimeType) {
+				throw new Error(`Инструмент «${toolName}» вернул изображение неизвестного типа «${returnValue.mimeType ?? ''}»`);
+			}
+			return {
+				event: 'image',
+				image: { data: returnValue.data, mimeType },
+				toolName,
+				serverName,
+				callResult,
+			};
+		}
 
 		// if (returnValue.type === 'resource') {
 		// 	// handle resource response
