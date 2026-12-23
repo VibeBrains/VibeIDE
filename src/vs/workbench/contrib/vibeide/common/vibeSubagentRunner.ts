@@ -9,6 +9,7 @@ import type { ModelSelection, ProviderId } from './vibeideSettingsTypes.js';
 import type { SubagentType, ExploreSubagentReport } from './vibeSubagentService.js';
 import type { SubagentStopReason } from './subagentLoopPolicy.js';
 import type { ChatImageAttachment, ChatMessage } from './chatThreadServiceTypes.js';
+import type { IVibeOrchestrationSandbox } from './orchestration/vibeOrchestrationSandboxService.js';
 
 /**
  * Headless subagent runner contract (Phase 3b). Declared in `common` so
@@ -30,6 +31,11 @@ export interface SubagentRunRequest {
 	readonly images?: readonly ChatImageAttachment[];
 	/** Runtime-enforced tool whitelist (constraints inheritance — never weakened). */
 	readonly allowedTools: readonly string[];
+	/**
+	 * Песочница этого прогона: корень и права роли, открытые оркестратором
+	 * Нет — раннер строит такую же по полям запроса (прямой вызов в тестах и старых путях)
+	 */
+	readonly sandbox?: IVibeOrchestrationSandbox;
 	/**
 	 * Границы записи для этого прогона, если он — шаг пайплайна.
 	 *

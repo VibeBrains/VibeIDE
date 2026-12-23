@@ -32,7 +32,8 @@ import type { ModelSelection, ProviderId } from './vibeideSettingsTypes.js';
 import type { ChatImageAttachment, ChatMessage } from './chatThreadServiceTypes.js';
 import { IAuditLogService } from './auditLogService.js';
 import { IVibeConstraintsService } from './vibeConstraintsService.js';
-import { IVibeSubagentRunner } from './vibeSubagentRunner.js';
+import { IVibeSubagentRunner, SubagentRunOutcome } from './vibeSubagentRunner.js';
+import { IVibeOrchestrationSandboxService } from './orchestration/vibeOrchestrationSandboxService.js';
 import { IVibeGitWorktreeService, WorktreeInfo } from './vibeGitWorktreeService.js';
 import { IVibeAgentRunLedgerService } from './vibeAgentRunLedgerService.js';
 import { AgentRunStatus } from './agentRunLedger.js';
@@ -416,6 +417,7 @@ export class VibeSubagentService extends Disposable implements IVibeSubagentServ
 		@IFileService private readonly _fileService: IFileService,
 		@IWorkspaceContextService private readonly _workspace: IWorkspaceContextService,
 		@IVibeGitWorktreeService private readonly _worktrees: IVibeGitWorktreeService,
+		@IVibeOrchestrationSandboxService private readonly _sandboxes: IVibeOrchestrationSandboxService,
 	) {
 		super();
 	}
@@ -734,41 +736,63 @@ export class VibeSubagentService extends Disposable implements IVibeSubagentServ
 
 		this._log.info(`[VibeSubagent] ${entry.id} — type=${entry.type} maxTokens=${maxTokens} maxSteps=${maxSteps} tools=${allowedTools.join(',')} constraintsInherited=${constraintsOk} ${worktreeInfo}`);
 
+		// Границы записи шага доезжают до песочницы: умолчание роли (у `qa` — только тесты)
+		// подставляется ЗДЕСЬ, а не в пайплайне — делегирование от оркестратора пайплайн не проходит
+		const writeScope = effectiveWriteScope(entry.type, handoff.writeScope, await this._qaWritePathsFor(entry.type, handoff));
+
+		// Своя песочница на прогон: корень в рабочей папке проекта (или в дереве роли) и права по
+		// списку инструментов роли. Правила доступа живут в сервисе песочниц, а не здесь
+		const sandbox = this._sandboxes.open({
+			runId: entry.id,
+			role: entry.type,
+			roleTitle: this._roleRegistry.getPreset(entry.type).displayName,
+			allowedTools,
+			...(worktree ? { root: worktree.path, isolated: true } : {}),
+			...(writeScope ? { writeScope } : {}),
+			...(worktree?.linked?.length ? { sharedFolders: worktree.linked } : {}),
+		});
+
 		// Phase 3b: the real headless tool-loop. Step / wall-clock / token limits are
 		// enforced inside the runner at every iteration; the outcome is already compact.
-		const outcome = await this._runner.run({
-			subagentId: entry.id,
-			type: entry.type,
-			goal: handoff.goal,
-			acceptanceCriteria: handoff.acceptanceCriteria,
-			contextItems: handoff.contextItems,
-			images: handoff.images,
-			allowedTools,
-			// Границы записи шага доезжают до раннера — именно там стоит проверка пути. Умолчание роли
-			// (у `qa` — только тесты) подставляется ЗДЕСЬ, а не в пайплайне: делегирование от
-			// оркестратора пайплайн не проходит, и границы там иначе не было бы вовсе.
-			...writeScopeField(effectiveWriteScope(entry.type, handoff.writeScope, await this._qaWritePathsFor(entry.type, handoff))),
-			...(worktree ? { runRoot: worktree.path } : {}),
-			...(worktree?.linked?.length ? { sharedFolders: worktree.linked } : {}),
-			maxSteps,
-			maxTokensEst: Math.max(0, maxTokens),
-			maxWallClockMs: handoff.maxWallClockMs ?? 0,
-			modelSelection: handoff.modelSelection,
-			launchSource: handoff.launchSource,
-			cancellationToken: this._ctsById.get(entry.id)?.token,
-			...(handoff.continuesRunId ? { transcript: this._transcripts.get(handoff.continuesRunId) } : {}),
-			...(handoff.diff ? { diff: handoff.diff } : {}),
-			onProgress: (tokensUsedEst, stepsDone, deadlineAtMs) => {
-				// Per-hop live spend → chat spinner. Only while still running; terminal state
-				// carries the final tokens in `result`.
-				if (entry.status === 'running') {
-					entry.liveTokensUsed = tokensUsedEst;
-					entry.liveStepsDone = stepsDone;
-					entry.deadlineAtMs = deadlineAtMs;
-					this._onStatusChanged.fire(entry);
-				}
-			},
-		});
+		let outcome: SubagentRunOutcome;
+		try {
+			outcome = await this._runner.run({
+				subagentId: entry.id,
+				type: entry.type,
+				goal: handoff.goal,
+				acceptanceCriteria: handoff.acceptanceCriteria,
+				contextItems: handoff.contextItems,
+				images: handoff.images,
+				allowedTools,
+				sandbox,
+				// Границы записи шага доезжают до раннера — именно там стоит проверка пути. Умолчание роли
+				// (у `qa` — только тесты) подставляется ЗДЕСЬ, а не в пайплайне: делегирование от
+				// оркестратора пайплайн не проходит, и границы там иначе не было бы вовсе.
+				...writeScopeField(writeScope),
+				...(worktree ? { runRoot: worktree.path } : {}),
+				...(worktree?.linked?.length ? { sharedFolders: worktree.linked } : {}),
+				maxSteps,
+				maxTokensEst: Math.max(0, maxTokens),
+				maxWallClockMs: handoff.maxWallClockMs ?? 0,
+				modelSelection: handoff.modelSelection,
+				launchSource: handoff.launchSource,
+				cancellationToken: this._ctsById.get(entry.id)?.token,
+				...(handoff.continuesRunId ? { transcript: this._transcripts.get(handoff.continuesRunId) } : {}),
+				...(handoff.diff ? { diff: handoff.diff } : {}),
+				onProgress: (tokensUsedEst, stepsDone, deadlineAtMs) => {
+					// Per-hop live spend → chat spinner. Only while still running; terminal state
+					// carries the final tokens in `result`.
+					if (entry.status === 'running') {
+						entry.liveTokensUsed = tokensUsedEst;
+						entry.liveStepsDone = stepsDone;
+						entry.deadlineAtMs = deadlineAtMs;
+						this._onStatusChanged.fire(entry);
+					}
+				},
+			});
+		} finally {
+			sandbox.release();
+		}
 
 		// Kept only while the run is registered: a continuation may start after a disposed run's id
 		// is gone, and must then be refused rather than find a conversation nobody owns.

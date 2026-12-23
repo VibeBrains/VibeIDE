@@ -34,8 +34,6 @@ import { IVibeSubagentRunner, SubagentRunRequest, SubagentRunOutcome } from '../
 import { IVibeSubagentRegistryService } from '../common/vibeSubagentRegistryService.js';
 import { IVibeSpendLedgerService } from './vibeSpendLedgerService.js';
 import { IVibeProblemReportsService } from './vibeProblemReportsService.js';
-import { commandEscapesScope, describeCommandEscape } from '../common/commandEscapesScope.js';
-import { commandPathsOutsideScope, describeOutsidePaths } from '../common/commandPathsOutsideScope.js';
 import { decideToolApproval, isAutonomousPermissionMode, toolCallFactsOf } from '../common/chatPermissionMode.js';
 import { decideStop, hopTokenCost, truncateSummary, summaryTail, RESULT_SUMMARY_MAX_CHARS, chatModeForAllowedTools, collectPathsFromRawParams, buildExploreReport, buildSubagentTaskMessage, reportedProblem, stopReasonToRussian, shouldAppendBudgetNote, subagentBudgetNote, SUBAGENT_MAX_DENIED_ACTIONS, SubagentStopReason } from '../common/subagentLoopPolicy.js';
 import { IConvertToLLMMessageService } from './convertToLLMMessageService.js';
@@ -43,9 +41,9 @@ import { IToolsService } from './toolsService.js';
 import { IVibeAgentActivityLogService } from './vibeAgentActivityLogService.js';
 import { URI } from '../../../../base/common/uri.js';
 import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
-import { stepMayDelete, stepMayWrite } from '../common/pipeline/vibePipelineFile.js';
 import { isInsideRoot, rebaseParamsIntoWorktree, relativeToRoot } from '../common/worktreeRebase.js';
-import { describeSharedFolderInstall, describeWriteThroughLink, packageInstallSegment } from '../common/worktreeLinkGuard.js';
+import { describeWriteThroughLink } from '../common/worktreeLinkGuard.js';
+import { evaluateOrchestrationSandboxCall, IOrchestrationSandboxSpec, IOrchestrationToolCall } from '../common/orchestration/sandbox.js';
 import { IFileService } from '../../../../platform/files/common/files.js';
 import { dirname, isEqual } from '../../../../base/common/resources.js';
 import { promptCacheKeyOf } from '../common/promptCacheKey.js';
@@ -259,6 +257,10 @@ class VibeSubagentRunnerService extends Disposable implements IVibeSubagentRunne
 		// modes mid-run re-arms the limits so the user can rein in a runaway role.
 		let lastAutoResetAt = 0;
 
+		// Песочница прогона: открыта оркестратором, а прямой вызов без неё судится тем же правилом
+		const policy = req.sandbox?.spec ?? this._fallbackSandboxSpec(req);
+		const authorize = (call: IOrchestrationToolCall) => req.sandbox ? req.sandbox.authorize(call) : evaluateOrchestrationSandboxCall(policy, call);
+
 		while (true) {
 			const autonomous = isAutonomousPermissionMode(this._settings.state.globalSettings.chatPermissionMode);
 			const stop = decideStop({ stepsDone, tokensUsedEst, deniedActions, nowMs: Date.now(), cancelled: req.cancellationToken?.isCancellationRequested === true }, limits);
@@ -396,10 +398,10 @@ class VibeSubagentRunnerService extends Disposable implements IVibeSubagentRunne
 			history.push({ role: 'assistant', displayContent: hop.fullText, reasoning: '', anthropicReasoning: null });
 
 			const isBuiltin = Object.hasOwn(this._tools.validateParams, toolCall.name);
-			const isAllowed = isBuiltin && req.allowedTools.includes(toolCall.name);
-			if (!isAllowed) {
+			const toolDecision = isBuiltin ? authorize({ tool: toolCall.name }) : undefined;
+			if (!isBuiltin || !toolDecision?.allowed) {
 				deniedActions++;
-				history.push(this._invalidToolMessage(toolCall, `Инструмент «${toolCall.name}» не разрешён роли «${preset.displayName}». Доступные инструменты: ${req.allowedTools.join(', ')}. Используй только их.`));
+				history.push(this._invalidToolMessage(toolCall, toolDecision?.reason ?? `Инструмент «${toolCall.name}» не разрешён роли «${preset.displayName}». Доступные инструменты: ${req.allowedTools.join(', ')}. Используй только их.`));
 				continue;
 			}
 			// Safe cast: builtin-ness just verified via the validateParams map itself.
@@ -418,56 +420,22 @@ class VibeSubagentRunnerService extends Disposable implements IVibeSubagentRunne
 			// вызов обязаны называть один файл, а не разные.
 			params = this._rebaseIntoRunRoot(params, req.runRoot);
 
-			// Path scope of a pipeline step: same tool, different target. The role whitelist above
-			// answers «may this role write at all», this answers «may it write HERE» — the two are
-			// independent, and a step scoped to `docs/**` must not rewrite a neighbour's `src/`.
-			// Only writes are scoped: narrowing what a step may READ would break the shared context
-			// the pipeline exists to pass along.
-			// Та же граница для команд оболочки: у инструмента правки путь виден, у `run_command` —
-			// только строка, и `cd ../other && …` в ней обходил границу целиком.
-			// Побег из папки запрещён и тогда, когда границ записи нет, но у прогона своё дерево:
-			// `cd ..` вывел бы роль из её дерева обратно в общую папку — то есть ровно туда, от
-			// чего изоляция и заводится.
-			if ((req.writeScope || req.runRoot) && toolName === 'run_command') {
-				const command = (params as { command?: unknown })?.command;
-				const escape = typeof command === 'string' ? commandEscapesScope(command) : undefined;
-				if (escape) {
+			// Путь, который вызов собирается менять, и файлы удаляемой папки: границы записи
+			// проверяются по ним, а права роли — по имени инструмента
+			const writeTarget = writeTargetOf(toolName, params);
+			let folderContents: string[] | undefined;
+			if (policy.writeScope && writeTarget && toolName === 'delete_file_or_folder') {
+				const contents = await this._folderContents(writeTarget);
+				if (contents === 'tooLarge') {
 					deniedActions++;
-					history.push(this._invalidToolMessage(toolCall, describeCommandEscape(String(command), escape, req.writeScope?.paths)));
+					history.push(this._invalidToolMessage(toolCall, `Папка «${this._runRelative(writeTarget, req.runRoot)}» слишком большая, чтобы проверить границы записи для каждого файла (больше ${DELETE_SCOPE_FILE_LIMIT}). Удаляй её содержимое по частям.`));
 					continue;
 				}
-				// Абсолютный путь в аргументе (`--save /Volumes`) не виден ни границам записи, ни
-				// разбору разрушительности: скрипт сам решает, что с ним делать. Путь вне проекта
-				// отказывается до запуска, потому что за границей может оказаться корень тома
-				if (typeof command === 'string') {
-					const roots = [...new Set([
-						...(req.runRoot ? [req.runRoot] : []),
-						...this._workspaceContextService.getWorkspace().folders.map(folder => folder.uri.fsPath),
-					])];
-					const outside = commandPathsOutsideScope(command, { roots, caseInsensitive: isMacintosh || isWindows });
-					if (outside.length > 0) {
-						deniedActions++;
-						const allowed = roots.length > 0 ? roots.join(', ') : '(границы объявлены шагом)';
-						history.push(this._invalidToolMessage(toolCall, `${describeOutsidePaths(outside)} Шагу разрешено писать только в ${allowed}. Запусти команду из папки проекта и адресуй пути внутри границ, либо сообщи, что задача требует выхода за них: «${command.trim().slice(0, 120)}»`));
-						continue;
-					}
-				}
-			}
-
-			// Папки зависимостей дерева — ссылки на папку пользователя: установка пакетов здесь меняла бы его
-			// `node_modules`, то есть ровно то, от чего дерево и заводится
-			if (req.sharedFolders && req.sharedFolders.length > 0 && toolName === 'run_command') {
-				const command = (params as { command?: unknown })?.command;
-				const install = typeof command === 'string' ? packageInstallSegment(command) : undefined;
-				if (install) {
-					deniedActions++;
-					history.push(this._invalidToolMessage(toolCall, describeSharedFolderInstall(install, req.sharedFolders)));
-					continue;
-				}
+				folderContents = contents;
 			}
 
 			// Лексически путь в дереве, а по ссылке — в общей папке: запись прошла бы мимо изоляции
-			const mutated = req.runRoot ? writeTargetOf(toolName, params) : undefined;
+			const mutated = req.runRoot ? writeTarget : undefined;
 			if (req.runRoot && mutated) {
 				const realTarget = await this._realTargetOutside(mutated, req.runRoot);
 				if (realTarget) {
@@ -477,21 +445,19 @@ class VibeSubagentRunnerService extends Disposable implements IVibeSubagentRunne
 				}
 			}
 
-			const scopedPath = req.writeScope ? writeTargetOf(toolName, params) : undefined;
-			if (req.writeScope && scopedPath !== undefined) {
-				const relative = this._runRelative(scopedPath, req.runRoot);
-				const contents = toolName === 'delete_file_or_folder' ? await this._folderContents(scopedPath, req.runRoot) : undefined;
-				if (contents === 'tooLarge') {
-					deniedActions++;
-					history.push(this._invalidToolMessage(toolCall, `Папка «${relative}» слишком большая, чтобы проверить границы записи для каждого файла (больше ${DELETE_SCOPE_FILE_LIMIT}). Удаляй её содержимое по частям.`));
-					continue;
-				}
-				const allowed = toolName === 'delete_file_or_folder' ? stepMayDelete(req.writeScope, relative, contents) : stepMayWrite(req.writeScope, relative);
-				if (!allowed) {
-					deniedActions++;
-					history.push(this._invalidToolMessage(toolCall, `Шагу разрешено писать только в ${(req.writeScope.paths ?? ['(без ограничений)']).join(', ')}${req.writeScope.denyPaths ? `, кроме ${req.writeScope.denyPaths.join(', ')}` : ''}. Путь «${relative}» вне этих границ — выбери другой или сообщи, что задача требует выхода за них.`));
-					continue;
-				}
+			// Песочница прогона выпускает вызов или отказывает: права роли, границы записи шага,
+			// корень проекта и запрет уходить из него командой
+			const command = (params as { command?: unknown })?.command;
+			const decision = authorize({
+				tool: toolName,
+				...(writeTarget ? { writePaths: [writeTarget.fsPath] } : {}),
+				...(folderContents !== undefined ? { folderContents } : {}),
+				...(typeof command === 'string' ? { command } : {}),
+			});
+			if (!decision.allowed) {
+				deniedActions++;
+				history.push(this._invalidToolMessage(toolCall, decision.reason ?? 'Вызов инструмента отклонён песочницей прогона.'));
+				continue;
 			}
 
 			// Одобрение роли — то же решение, что в треде: ограничения наследуются от родителя и не слабеют.
@@ -643,11 +609,27 @@ class VibeSubagentRunnerService extends Disposable implements IVibeSubagentRunne
 		return this._workspaceContextService.getWorkspace().folders[0]?.uri.fsPath;
 	}
 
+	/** Песочница для прямого вызова раннера: те же поля запроса, что открыл бы оркестратор. */
+	private _fallbackSandboxSpec(req: SubagentRunRequest): IOrchestrationSandboxSpec {
+		const folders = this._workspaceContextService.getWorkspace().folders.map(folder => folder.uri.fsPath);
+		return {
+			runId: req.subagentId,
+			role: req.type,
+			root: req.runRoot ?? this._workspaceRoot() ?? '',
+			allowedTools: req.allowedTools,
+			...(req.writeScope ? { writeScope: req.writeScope } : {}),
+			...(req.runRoot ? { isolated: true } : {}),
+			...(req.sharedFolders && req.sharedFolders.length > 0 ? { sharedFolders: req.sharedFolders } : {}),
+			commandRoots: [...new Set([...(req.runRoot ? [req.runRoot] : []), ...folders])],
+			caseInsensitivePaths: isMacintosh || isWindows,
+		};
+	}
+
 	/**
-	 * Files under a folder about to be deleted, relative to the run root; `undefined` for a file or a missing path
+	 * Files under a folder about to be deleted, as absolute paths; `undefined` for a file or a missing path
 	 * A folder too large to enumerate is refused rather than deleted unchecked
 	 */
-	private async _folderContents(target: URI, runRoot: string | undefined): Promise<string[] | 'tooLarge' | undefined> {
+	private async _folderContents(target: URI): Promise<string[] | 'tooLarge' | undefined> {
 		const root = await this._fileService.resolve(target).catch(() => undefined);
 		if (!root?.isDirectory) {
 			return undefined;
@@ -660,7 +642,7 @@ class VibeSubagentRunnerService extends Disposable implements IVibeSubagentRunne
 				if (child.isDirectory && !child.isSymbolicLink) {
 					pending.push(child);
 				} else {
-					files.push(this._runRelative(child.resource, runRoot));
+					files.push(child.resource.fsPath);
 					if (files.length > DELETE_SCOPE_FILE_LIMIT) {
 						return 'tooLarge';
 					}
