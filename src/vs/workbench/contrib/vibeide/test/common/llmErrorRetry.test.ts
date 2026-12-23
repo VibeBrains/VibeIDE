@@ -288,8 +288,8 @@ suite('LLM error retry', () => {
 				статусы: ['auth', 'timeout', 'rateLimit', 'serverError', 'unknown'],
 				пусто: 'unknown',
 			});
-		const timeouts = ['timed out after 30 s', 'timeout 120000ms', 'таймаут 2 мин', 'timed out after 1.5 h', 'timed out'].map(parseFailureTimeoutMs);
-		assert.deepStrictEqual(timeouts, [30_000, 120_000, 120_000, 5_400_000, undefined]);
+		const timeouts = ['timed out after 30 s', 'timeout 120000ms', 'таймаут 2 мин', 'timed out after 1.5 h', 'timed out after 1 min 30 s', 'таймаут 2 ч и 10 мин', 'timed out'].map(parseFailureTimeoutMs);
+		assert.deepStrictEqual(timeouts, [30_000, 120_000, 120_000, 5_400_000, 90_000, 7_800_000, undefined]);
 		assert.deepStrictEqual([500, 1000, 90_000, 1_800_000, 3_600_000].map(formatTimeoutDuration), ['500 мс', '1 с', '1 мин 30 с', '30 мин', '1 ч']);
 		assert.deepStrictEqual(
 			[guestRecoveryMessage('rateLimit'), guestRecoveryMessage('timeout', 90_000), guestRecoveryMessage('unknown'), guestFailureReason('network')],

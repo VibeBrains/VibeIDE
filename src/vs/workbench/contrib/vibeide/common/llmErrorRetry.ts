@@ -321,7 +321,13 @@ export function classifyGuestFailure(message: string, httpStatus?: number): Gues
 }
 
 /** Длительность ожидания, названная в тексте таймаута: `timed out after 30 s`, `timeout 120000ms`, `таймаут 2 мин` */
-const GUEST_TIMEOUT_DURATION = /(?:timed?\s*out|timeout|таймаут\p{L}*)[^0-9\n]{0,24}(?<value>\d+(?:\.\d+)?)\s*(?<unit>ms|мс|milliseconds?|s|sec(?:onds?)?|с|сек(?:унд\p{L}*)?|min(?:utes?)?|мин|m|h|hours?|ч)(?![a-zа-яё])/iu;
+/** Единицы длительности — общие для первого значения и последующих частей составной записи */
+const TIMEOUT_UNIT_PATTERN = 'ms|мс|milliseconds?|s|sec(?:onds?)?|с|сек(?:унд\\p{L}*)?|min(?:utes?)?|мин|m|h|hours?|ч';
+/** Составная длительность после первой части: `1 min 30 s`, `2 ч и 10 мин` */
+const GUEST_TIMEOUT_DURATION_REST = new RegExp(`^[\\sи]*(?<value>\\d+(?:\\.\\d+)?)\\s*(?<unit>${TIMEOUT_UNIT_PATTERN})(?![a-zа-яё])`, 'iu');
+
+/** Длительность ожидания, названная в тексте таймаута: `timed out after 30 s`, `timeout 120000ms`, `таймаут 2 мин`, `1 min 30 s` */
+const GUEST_TIMEOUT_DURATION = new RegExp(`(?:timed?\\s*out|timeout|таймаут\\p{L}*)[^0-9\\n]{0,24}(?<value>\\d+(?:\\.\\d+)?)\\s*(?<unit>${TIMEOUT_UNIT_PATTERN})(?![a-zа-яё])`, 'iu');
 
 const TIMEOUT_UNIT_MS: Readonly<Record<string, number>> = {
 	ms: 1, мс: 1, millisecond: 1, milliseconds: 1,
@@ -336,8 +342,29 @@ export function parseFailureTimeoutMs(message: string): number | undefined {
 	if (!match?.groups) {
 		return undefined;
 	}
-	const value = Number(match.groups['value']);
-	const unit = TIMEOUT_UNIT_MS[match.groups['unit'].toLowerCase()];
+	const first = timeoutPartMs(match.groups['value'], match.groups['unit']);
+	if (first === undefined) {
+		return undefined;
+	}
+	// The rest of a compound duration: «1 min 30 s» is 90 s, not the first part alone.
+	let total = first;
+	let rest = message.slice(match.index + match[0].length);
+	let part = GUEST_TIMEOUT_DURATION_REST.exec(rest);
+	while (part?.groups) {
+		const partMs = timeoutPartMs(part.groups['value'], part.groups['unit']);
+		if (partMs === undefined) {
+			break;
+		}
+		total += partMs;
+		rest = rest.slice(part[0].length);
+		part = GUEST_TIMEOUT_DURATION_REST.exec(rest);
+	}
+	return total;
+}
+
+function timeoutPartMs(valueText: string | undefined, unitText: string | undefined): number | undefined {
+	const value = Number(valueText);
+	const unit = unitText === undefined ? undefined : TIMEOUT_UNIT_MS[unitText.toLowerCase()];
 	if (!Number.isFinite(value) || value <= 0 || unit === undefined) {
 		return undefined;
 	}
