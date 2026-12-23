@@ -146,4 +146,30 @@ suite('agentConfigWriteGuard — защищённые пути конфигур�
 		assert.match(reason, /test\/acceptance\/export\.test\.ts/);
 		assert.match(reason, /тест/i);
 	});
+
+	test('регистр сверяется по настройке: без учёта регистра защищено, с учётом — нет', () => {
+		assert.deepStrictEqual({
+			безУчёта: protectedIn({ ...posix, ignoreCase: true }, '/work/proj/.VIBE/HOOKS.JSON'),
+			сУчётом: protectedIn({ ...posix, ignoreCase: false }, '/work/proj/.VIBE/hooks.json'),
+			сУчётомТочно: protectedIn({ ...posix, ignoreCase: false }, '/work/proj/.vibe/hooks.json'),
+		}, { безУчёта: true, сУчётом: false, сУчётомТочно: true });
+	});
+
+	test('домашний каталог разворачивается из ~: путь с тильдой и с полным путём защищены одинаково', () => {
+		assert.deepStrictEqual({
+			тильдаСлэш: protectedIn(posix, '~/.vibe/hooks.json'),
+			однаТильда: protectedIn(posix, '~'),
+			полныйПуть: protectedIn(posix, '/Users/alice/.vibe/hooks.json'),
+			обычныйФайлДома: protectedIn(posix, '~/notes.txt'),
+		}, { тильдаСлэш: true, однаТильда: false, полныйПуть: true, обычныйФайлДома: false });
+	});
+
+	test('выход за корень проекта точками не прячется внутрь: чужой проект остаётся чужим', () => {
+		assert.deepStrictEqual({
+			чужойПроект: protectedIn(posix, '../other/.vibe/hooks.json'),
+			свойЧерезВыход: protectedIn(posix, 'src/../.vibe/hooks.json'),
+			выходЗаКорень: protectedIn(posix, 'src/../../.vibe/hooks.json'),
+			тестыПриёмкиДругогоПроекта: protectedIn(posix, '../other/test/acceptance/a.ts'),
+		}, { чужойПроект: false, свойЧерезВыход: true, выходЗаКорень: false, тестыПриёмкиДругогоПроекта: false });
+	});
 });
