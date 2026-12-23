@@ -157,6 +157,10 @@ const ModelSelectBox = ({ options, featureName, className }: { options: ModelOpt
 			if (fileNote) {
 				badges.push({ glyph: '✎', tooltip: fileNote });
 			}
+			// A file `static` id the live catalogue answered without — dead or renamed at the vendor
+			if (option.catalogMissing) {
+				badges.push({ glyph: '⚠', tooltip: modelDdS.fileNoteMissing, tone: 'warning' });
+			}
 			return badges;
 		}}
 		getOptionsEqual={targetsEqual}

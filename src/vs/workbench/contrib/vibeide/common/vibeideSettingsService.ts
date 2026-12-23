@@ -38,6 +38,8 @@ export type ModelOption = {
 	 *  AND patched by a same-id `static` entry (caps may differ from the provider's defaults); `'manual'`
 	 *  = defined only in the file (not returned by the catalog). Absent = plain catalog / built-in. */
 	fileNote?: 'override' | 'manual';
+	/** A file `static` id the live catalogue (/models) answered without — the picker warns it is dead or renamed. */
+	catalogMissing?: true;
 };
 
 
@@ -516,16 +518,16 @@ export type DynamicProviderSeed = {
 export function builtinProviderModelOptions(
 	providerName: ProviderName,
 	providerTitle: string,
-	models: readonly { readonly modelName: string; readonly isHidden: boolean; readonly fileNote?: 'override' | 'manual' }[],
+	models: readonly { readonly modelName: string; readonly isHidden: boolean; readonly fileNote?: 'override' | 'manual'; readonly catalogMissing?: true }[],
 	disabledModels: ReadonlySet<string> | undefined,
 	fileStaticModels: readonly { readonly id: string; readonly name?: string }[] | undefined,
 ): ModelOption[] {
 	const fileNames = new Map((fileStaticModels ?? []).map(m => [m.id, m.name]));
 	const options: ModelOption[] = [];
-	for (const { modelName, isHidden, fileNote } of models) {
+	for (const { modelName, isHidden, fileNote, catalogMissing } of models) {
 		if (isHidden || disabledModels?.has(modelName)) { continue; }
 		const label = fileNote ? fileNames.get(modelName) || modelName : modelName;
-		options.push({ name: `${label} (${providerTitle})`, selection: { providerName, modelName }, ...(fileNote ? { fileNote } : {}) });
+		options.push({ name: `${label} (${providerTitle})`, selection: { providerName, modelName }, ...(fileNote ? { fileNote } : {}), ...(catalogMissing ? { catalogMissing } : {}) });
 	}
 	return options;
 }

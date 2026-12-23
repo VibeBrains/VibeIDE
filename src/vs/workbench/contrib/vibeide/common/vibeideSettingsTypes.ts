@@ -178,6 +178,9 @@ export type VibeideStatefulModelInfo = { // <-- STATEFUL
 	/** DYNAMIC providers only (.vibe/providers.json): marks a model whose caps are overridden by a file
 	 *  `static` entry (`override`) or defined only in the file (`manual`). Drives the «Модели» tab badge. */
 	fileNote?: 'override' | 'manual';
+	/** DYNAMIC providers only: a file `static` id the live catalogue (/models) answered without —
+	 *  dead or renamed in the vendor. Drives the warning in «Модели». */
+	catalogMissing?: true;
 };
 
 

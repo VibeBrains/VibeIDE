@@ -321,6 +321,102 @@ export function dynamicKeyGate(input: DynamicKeyGateInput): DynamicKeyGate {
 	}
 }
 
+/** Rows a provider from `.vibe/providers` shows in Settings and the model picker. */
+export interface DynamicModelRowsInput {
+	readonly providerId: string;
+	/** Display name of the provider in the picker option. */
+	readonly label: string;
+	readonly offer: DynamicKeyGate['offer'];
+	/** The provider's own `static` list (inactive entries are skipped). */
+	readonly staticModels: readonly VibeProviderModelEntry[];
+	/** The live `/models` answer, when the probe returned one. */
+	readonly catalog: readonly { readonly id: string; readonly name?: string }[] | undefined;
+	/** Models added by hand in the card («Добавить модель»). */
+	readonly ownModels: readonly string[];
+	/** Explicit user hide/show toggles by model id. */
+	readonly hiddenByModel: Readonly<Record<string, boolean>> | undefined;
+}
+
+export interface DynamicModelRows {
+	readonly models: VibeideStatefulModelInfo[];
+	readonly options: ModelOption[];
+}
+
+/**
+ * One provider's model rows for Settings and the picker
+ *
+ * A file `static` id the live catalogue answered without is called out (`catalogMissing`):
+ * the provider still offers it — an aggregator may lag — but the warning shows the id is dead
+ * or renamed at the vendor. Without a catalogue answer (static-only, 404, an empty list) there
+ * is nothing to compare against, so no warning is raised.
+ * Pure: the live check is tested against a mock catalogue without keys or network.
+ */
+export function buildDynamicModelRows(input: DynamicModelRowsInput): DynamicModelRows {
+	const models: VibeideStatefulModelInfo[] = [];
+	const options: ModelOption[] = [];
+	const { providerId, label, offer, catalog, ownModels, hiddenByModel } = input;
+	const staticById = new Map<string, VibeProviderModelEntry>();
+	for (const m of input.staticModels) {
+		if (m.active !== false) { staticById.set(m.id, m); }
+	}
+
+	const pushModel = (id: string, name: string, fileNote?: 'override' | 'manual', catalogMissing?: true) => {
+		// Default: file `static` models (fileNote set) are shown; catalog-only models (no fileNote)
+		// are hidden until the user enables them in «Модели». An explicit user toggle wins.
+		const hidden = hiddenByModel?.[id] ?? !fileNote;
+		if (!hidden) {
+			options.push({
+				name: `${name} (${label})`,
+				selection: { providerName: providerId, modelName: id },
+				...(fileNote ? { fileNote } : {}),
+				...(catalogMissing ? { catalogMissing } : {}),
+			});
+		}
+		models.push({
+			modelName: id, type: 'autodetected', isHidden: hidden,
+			...(fileNote ? { fileNote } : {}),
+			...(catalogMissing ? { catalogMissing } : {}),
+		});
+	};
+	const pushStatic = () => {
+		for (const m of sortStaticModels([...staticById.values()])) {
+			pushModel(m.id, m.name || m.id, 'manual');
+		}
+	};
+	const pushOwn = () => {
+		for (const name of ownModels) {
+			if (models.some(m => m.modelName === name)) { continue; }
+			const hidden = hiddenByModel?.[name] ?? false;
+			if (!hidden) {
+				options.push({ name: `${name} (${label})`, selection: { providerName: providerId, modelName: name }, fileNote: 'manual' });
+			}
+			models.push({ modelName: name, type: 'custom', isHidden: hidden });
+		}
+	};
+
+	if (offer === 'static') {
+		pushStatic();
+	} else if (offer === 'catalog' && catalog && catalog.length > 0) {
+		// Catalog is the source of truth; a same-id static entry marks it as a file override.
+		const catalogIds = new Set(catalog.map(cm => cm.id));
+		for (const cm of catalog) {
+			const st = staticById.get(cm.id);
+			pushModel(cm.id, st?.name || cm.name || cm.id, st ? 'override' : undefined);
+		}
+		for (const m of staticById.values()) {
+			if (!catalogIds.has(m.id)) {
+				// The live catalogue answered without this id — the file entry is dead or renamed
+				pushModel(m.id, m.name || m.id, 'manual', true);
+			}
+		}
+	} else if (offer === 'catalog') {
+		pushStatic(); // the server answered with an empty catalog → fall back to the file's curated list
+	}
+	// Свои модели видны, когда провайдер настроен: до ключа и параметров предлагать нечего, как и каталожные модели
+	if (offer !== 'none') { pushOwn(); }
+	return { models, options };
+}
+
 /** How a file entry relates to the built-in provider set. */
 export type ResolvedProviderKind =
 	| 'definition'        // brand-new provider (id not a built-in, no extends-of-built-in)
@@ -1291,36 +1387,9 @@ export class VibeDynamicProvidersService extends Disposable implements IVibeDyna
 
 			const keySource = this._resolveKeySource(p);
 			const label = p.entry.name || p.id;
-			const seedModels: VibeideStatefulModelInfo[] = [];
-			const staticById = new Map<string, VibeProviderModelEntry>();
-			for (const m of (p.entry.models?.static ?? [])) {
-				if (m.active !== false) { staticById.set(m.id, m); }
-			}
-
 			const hiddenOverrides = (this._settingsService.state.dynamicModelHidden ?? {})[p.id];
-			const pushModel = (id: string, name: string, fileNote?: 'override' | 'manual') => {
-				// Default: file `static` models (fileNote set) are shown; catalog-only models (no fileNote)
-				// are hidden until the user enables them in «Модели». An explicit user toggle wins.
-				const hidden = hiddenOverrides?.[id] ?? !fileNote;
-				if (!hidden) {
-					dynamicModelOptions.push({ name: `${name} (${label})`, selection: { providerName: p.id, modelName: id }, ...(fileNote ? { fileNote } : {}) });
-				}
-				seedModels.push({ modelName: id, type: 'autodetected', isHidden: hidden, ...(fileNote ? { fileNote } : {}) });
-			};
-			const pushStatic = () => { for (const m of sortStaticModels([...staticById.values()])) { pushModel(m.id, m.name || m.id, 'manual'); } };
-
 			// Свои модели человека (кнопка «Добавить модель»): каталог вендора и `static` файла их не знают
 			const ownModels = (this._settingsService.state.dynamicCustomModels ?? {})[p.id] ?? [];
-			const pushOwn = () => {
-				for (const name of ownModels) {
-					if (seedModels.some(m => m.modelName === name)) { continue; }
-					const hidden = hiddenOverrides?.[name] ?? false;
-					if (!hidden) {
-						dynamicModelOptions.push({ name: `${name} (${label})`, selection: { providerName: p.id, modelName: name }, fileNote: 'manual' });
-					}
-					seedModels.push({ modelName: name, type: 'custom', isHidden: hidden });
-				}
-			};
 
 			const validation = validationByProvider?.get(p.id);
 			const hasOsEnvKey = this._hasOsEnvKey(p);
@@ -1334,22 +1403,17 @@ export class VibeDynamicProvidersService extends Disposable implements IVibeDyna
 			});
 			// Без обязательных параметров провайдер не настроен, как без ключа: моделей нет, пока поля не заполнены
 			const { keyStatus, offer } = unconfigured ? { keyStatus: 'none' as const, offer: 'none' as const } : gate;
-			if (offer === 'static') {
-				pushStatic();
-			} else if (offer === 'catalog' && validation && validation.models.length > 0) {
-				// Catalog is the source of truth; a same-id static entry marks it as a file override.
-				for (const cm of validation.models) {
-					const st = staticById.get(cm.id);
-					pushModel(cm.id, st?.name || cm.name || cm.id, st ? 'override' : undefined);
-				}
-				for (const m of staticById.values()) {
-					if (!validation.models.some(cm => cm.id === m.id)) { pushModel(m.id, m.name || m.id, 'manual'); }
-				}
-			} else if (offer === 'catalog') {
-				pushStatic(); // the server answered with an empty catalog → fall back to the file's curated list
-			}
-			// Свои модели видны, когда провайдер настроен: до ключа и параметров предлагать нечего, как и каталожные модели
-			if (offer !== 'none') { pushOwn(); }
+			const rows = buildDynamicModelRows({
+				providerId: p.id,
+				label,
+				offer,
+				staticModels: p.entry.models?.static ?? [],
+				catalog: validation?.models,
+				ownModels,
+				hiddenByModel: hiddenOverrides,
+			});
+			const seedModels = rows.models;
+			dynamicModelOptions.push(...rows.options);
 
 			// First-class seed for the Settings UI. `apiKey` = the UI-typed key only (editable field value).
 			// `_didFillInProviderSettings` is true only when models are actually offered (valid / static).

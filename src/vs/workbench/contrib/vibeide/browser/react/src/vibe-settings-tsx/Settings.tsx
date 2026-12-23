@@ -793,6 +793,14 @@ export const ModelDump = ({ filteredProviders }: { filteredProviders?: ProviderN
 						data-tooltip-content={m.fileNote === 'override' ? modelDdS.fileNoteOverride : modelDdS.fileNoteManual}
 					>✎</span>
 				) : null}
+				{m.catalogMissing ? (
+					<span
+						className='shrink-0 cursor-help text-[var(--vscode-charts-yellow)] leading-none select-none'
+						data-tooltip-id='vibe-tooltip'
+						data-tooltip-place='right'
+						data-tooltip-content={modelDdS.fileNoteMissing}
+					>⚠</span>
+				) : null}
 				{modality && <>
 					<span className='text-vibe-fg-3 opacity-50 select-none'>·</span>
 					<span className='text-vibe-fg-3 opacity-60 text-xs truncate font-mono'>{modality}</span>

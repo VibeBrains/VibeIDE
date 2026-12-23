@@ -1337,6 +1337,7 @@ export const modelDdS = {
 	// Provenance tooltips for dynamic-provider models (.vibe/providers.json), shown on the "✎" badge.
 	fileNoteOverride: 'Параметры модели заданы в файле провайдера (.vibe/providers/)',
 	fileNoteManual: 'Модель добавлена в файле провайдера или вручную (нет в каталоге провайдера)',
+	fileNoteMissing: 'Модель объявлена в файле провайдера, но её нет в живом каталоге /v1/models — возможно, id устарел или удалён вендором',
 } as const;
 
 /** Default skeleton for Workspace → «Цели» — insert button copies this verbatim. */
