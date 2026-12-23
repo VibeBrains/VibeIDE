@@ -414,4 +414,140 @@ suite('builtin model profiles — имя на проводе, профиль, п
 			{ model: 'gemini-4-hydrogen', input: 1.50, output: 7.50 },
 		]);
 	});
+
+	/**
+	 * MiniMax-M4 и Highspeed: без своей ветки оба уходили бы в M3 — чужая цена, три уровня и выключатель,
+	 * которого у M4 нет. Highspeed стоит вдвое дороже M4 и обязан получить свой профиль
+	 * Цифры — по сводкам 04.12.2026, 05.12.2026 и 18.12.2026; живьём не проверялись
+	 */
+	test('MiniMax M4 и M4-Highspeed: цена, окно 1M, картинки, пять уровней, Highspeed вдвое дороже', () => {
+		const card = (provider: 'minimax' | 'openRouter', modelName: string) => {
+			const caps = getModelCapabilities(provider, modelName, undefined);
+			const reasoning = caps.reasoningCapabilities || undefined;
+			const slider = reasoning?.reasoningSlider?.type === 'effort_slider' ? reasoning.reasoningSlider : undefined;
+			return `${provider}/${modelName} ← ${caps.recognizedModelName} | ${caps.contextWindow} | ${caps.supportsVision} | ${caps.specialToolFormat} | ${caps.cost.input}/${caps.cost.output}/${caps.cost.cache_read} | ${reasoning?.canTurnOffReasoning} | ${slider?.values.join('/')} | ${slider?.default}`;
+		};
+		const payload = getProviderCapabilities('minimax').providerReasoningIOSettings?.input?.includeInPayload;
+		assert.deepStrictEqual({
+			cards: [
+				card('minimax', 'MiniMax-M4'),
+				card('minimax', 'MiniMax-M4-Highspeed'),
+				card('openRouter', 'minimax/minimax-m4'),
+				card('openRouter', 'minimax/minimax-m4-highspeed'),
+			],
+			high: payload?.({ type: 'effort_slider_value', isReasoningEnabled: true, reasoningEffort: 'high' }),
+		}, {
+			cards: [
+				'minimax/MiniMax-M4 ← MiniMax-M4 | 1000000 | true | openai-style | 0.8/3.1/0.05 | false | low/medium/high/xhigh/max | high',
+				'minimax/MiniMax-M4-Highspeed ← MiniMax-M4-Highspeed | 1000000 | true | openai-style | 1.6/6.2/0.1 | false | low/medium/high/xhigh/max | high',
+				'openRouter/minimax/minimax-m4 ← MiniMax-M4 | 1000000 | true | openai-style | 0.8/3.1/0.05 | false | low/medium/high/xhigh/max | high',
+				'openRouter/minimax/minimax-m4-highspeed ← MiniMax-M4-Highspeed | 1000000 | true | openai-style | 1.6/6.2/0.1 | false | low/medium/high/xhigh/max | high',
+			],
+			high: { reasoning_effort: 'high' },
+		});
+	});
+
+	/**
+	 * DeepSeek V4.1-Flash-1214: точный id и id агрегатора должны попасть в свой профиль раньше общего `deepseek-v4`,
+	 * иначе модель получала 128K, цену Pro, без картинок и без уровней рассуждения
+	 * Цифры и уровни — по сводке 15.12.2026; живьём не проверялись
+	 */
+	test('DeepSeek V4.1-Flash-1214: окно 1 048 576, картинки, none/low/high/max, цена Flash, раньше общего V4', () => {
+		const card = (provider: 'deepseek' | 'openRouter', modelName: string) => {
+			const caps = getModelCapabilities(provider, modelName, undefined);
+			const reasoning = caps.reasoningCapabilities || undefined;
+			const slider = reasoning?.reasoningSlider?.type === 'effort_slider' ? reasoning.reasoningSlider : undefined;
+			const cost = caps.cost;
+			return `${provider}/${modelName} ← ${caps.recognizedModelName} | ${caps.contextWindow} | ${caps.supportsVision} | ${caps.specialToolFormat} | ${cost.input}/${cost.output}/${cost.cache_read}/${cost.time_of_day?.offPeakFactor} | ${reasoning?.canTurnOffReasoning}/${reasoning?.reasoningOffEffort} | ${slider?.values.join('/')} | ${slider?.default}`;
+		};
+		assert.deepStrictEqual([
+			card('deepseek', 'deepseek-v4.1-flash-1214'),
+			card('deepseek', 'deepseek-v4.1-flash'),
+			card('openRouter', 'deepseek/deepseek-v4.1-flash-1214'),
+		], [
+			'deepseek/deepseek-v4.1-flash-1214 ← deepseek-v4.1-flash-1214 | 1048576 | true | openai-style | 0.3/1.2/0.006/0.5 | true/none | low/high/max | high',
+			'deepseek/deepseek-v4.1-flash ← deepseek-v4.1-flash-1214 | 1048576 | true | openai-style | 0.3/1.2/0.006/0.5 | true/none | low/high/max | high',
+			'openRouter/deepseek/deepseek-v4.1-flash-1214 ← deepseek-v4.1-flash-1214 | 1048576 | true | openai-style | 0.3/1.2/0.006/0.5 | true/none | low/high/max | high',
+		]);
+	});
+
+	/**
+	 * Amazon Ergo 1.0: без профиля незнакомый id получал нулевую цену и 256K по умолчанию
+	 * Цифры — по сводкам 04.12.2026, 05.12.2026 и 15.12.2026; vision и рассуждение в сводке не названы
+	 */
+	test('Amazon Ergo: профиль из сводки, видимость и рассуждение не выдуманы', () => {
+		const card = (provider: 'openAICompatible' | 'openRouter', modelName: string) => {
+			const caps = getModelCapabilities(provider, modelName, undefined);
+			return {
+				model: caps.recognizedModelName,
+				window: caps.contextWindow,
+				tools: caps.specialToolFormat,
+				vision: caps.supportsVision,
+				reasoning: caps.reasoningCapabilities,
+				cost: { input: caps.cost.input, output: caps.cost.output, cache_read: caps.cost.cache_read },
+			};
+		};
+		const expected = {
+			model: 'amazonErgo',
+			window: 869_000,
+			tools: 'openai-style',
+			vision: undefined,
+			reasoning: false,
+			cost: { input: 1, output: 3, cache_read: 0.03 },
+		};
+		assert.deepStrictEqual([
+			card('openAICompatible', 'amazon-ergo-1.0'),
+			card('openRouter', 'amazon/ergo-1.0'),
+		], [expected, expected]);
+	});
+
+	/**
+	 * GLM-5.4: ветка обязана стоять выше glm-5.3, иначе модель получала бы текстовый профиль 5.3 без картинок и без кэша
+	 * Цена $1.40/$4.40/$0.26 — по вторичному источнику из сводок 06.12.2026 и 08.12.2026; в docs.z.ai на 07.12.2026 цены нет
+	 */
+	test('GLM-5.4: свой профиль раньше 5.3, цена из сводки, картинки и три уровня', () => {
+		const card = (provider: 'openAICompatible' | 'openRouter', modelName: string) => {
+			const caps = getModelCapabilities(provider, modelName, undefined);
+			const reasoning = caps.reasoningCapabilities || undefined;
+			const slider = reasoning?.reasoningSlider?.type === 'effort_slider' ? reasoning.reasoningSlider : undefined;
+			return `${modelName} ← ${caps.recognizedModelName} | ${caps.contextWindow} | ${caps.supportsVision} | ${caps.cost.input}/${caps.cost.output}/${caps.cost.cache_read} | ${reasoning?.canTurnOffReasoning} | ${slider?.values.join('/')} | ${slider?.default}`;
+		};
+		assert.deepStrictEqual([
+			card('openRouter', 'z-ai/glm-5.4'),
+			card('openAICompatible', 'glm-5.4'),
+		], [
+			'z-ai/glm-5.4 ← glm5.4 | 1000000 | true | 1.4/4.4/0.26 | false | low/high/max | high',
+			'glm-5.4 ← glm5.4 | 1000000 | true | 1.4/4.4/0.26 | false | low/high/max | high',
+		]);
+	});
+
+	/**
+	 * GPT-6.3 Astra: общая ветка `/gpt-6.*astra/` отдавала ей старый профиль GPT-6 Astra с ценой $10/$50.
+	 * Узкая ветка 6.3 стоит выше и не трогает старый id
+	 * Цена $8/$40/$0.40 — по сводкам 12.12.2026 и 13.12.2026; окно и уровни — от соседнего gpt-6-astra
+	 */
+	test('GPT-6.3 Astra: своя цена и профиль раньше старой Astra, старый gpt-6-astra не тронут', () => {
+		const card = (modelName: string) => {
+			const caps = getModelCapabilities('openAI', modelName, undefined);
+			const reasoning = caps.reasoningCapabilities || undefined;
+			const slider = reasoning?.reasoningSlider?.type === 'effort_slider' ? reasoning.reasoningSlider : undefined;
+			return {
+				model: `${modelName} ← ${caps.recognizedModelName}`,
+				cost: caps.cost,
+				output: caps.reservedOutputTokenSpace,
+				levels: slider?.values.join('/'),
+				default: slider?.default,
+				canTurnOff: reasoning?.canTurnOffReasoning,
+			};
+		};
+		assert.deepStrictEqual([
+			card('gpt-6.3-astra'),
+			card('gpt-6.3-astra-2026-12-11'),
+			card('gpt-6-astra'),
+		], [
+			{ model: 'gpt-6.3-astra ← gpt-6.3-astra', cost: { input: 8, cache_read: 0.4, output: 40 }, output: 128_000, levels: 'low/medium/high/xhigh/max', default: 'medium', canTurnOff: false },
+			{ model: 'gpt-6.3-astra-2026-12-11 ← gpt-6.3-astra', cost: { input: 8, cache_read: 0.4, output: 40 }, output: 128_000, levels: 'low/medium/high/xhigh/max', default: 'medium', canTurnOff: false },
+			{ model: 'gpt-6-astra ← gpt-6-astra', cost: { input: 10, cache_read: 1, cache_write: 12.5, output: 50, long_context: { over_input_tokens: 272_000, input: 2, cache: 2, output: 1.5 } }, output: 128_000, levels: 'low/medium/high/xhigh/max', default: 'medium', canTurnOff: false },
+		]);
+	});
 });

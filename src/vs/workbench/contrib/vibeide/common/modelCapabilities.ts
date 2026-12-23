@@ -586,6 +586,18 @@ const openSourceModelOptions_assumingOAICompat = {
 	// are the vendors' own list rates (docs.z.ai / platform.moonshot.ai) — an aggregator may charge
 	// less, and its catalog overrides this anyway. What matters is that they are NOT zero: the
 	// router treats a zero-cost model as free and prefers it.
+	// Amazon Ergo 1.0 (по сводке 04.12.2026, 05.12.2026, 06.12.2026, 12.12.2026, 15.12.2026): 1.1T total / 55B active,
+	// 869K context, open weights. Bedrock list price $1.00 / $3.00, cache read $0.03; OpenRouter $0.85 / $2.65 and
+	// its catalog overrides that rate. Vision, streaming, reasoning and output reserve are not stated in the summary:
+	// no supportsVision flag, reasoning off, reserve null. OpenRouter and Bedrock already have fetch enabled.
+	'amazonErgo': {
+		supportsFIM: false,
+		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
+		reasoningCapabilities: false,
+		contextWindow: 869_000, reservedOutputTokenSpace: null,
+		cost: { input: 1.00, output: 3.00, cache_read: 0.03 },
+	},
 	'glm5': {
 		supportsFIM: false,
 		supportsSystemMessage: 'system-role',
@@ -612,6 +624,20 @@ const openSourceModelOptions_assumingOAICompat = {
 		reasoningCapabilities: { supportsReasoning: true, canTurnOffReasoning: false, canIOReasoning: true, openSourceThinkTags: ['<think>', '</think>'], reasoningSlider: { type: 'effort_slider', values: ['low', 'high', 'max'], default: 'high' } },
 		contextWindow: 1_000_000, reservedOutputTokenSpace: 32_768,
 		cost: { input: 1.40, output: 4.40 },
+	},
+	// GLM-5.4 (API since 02.12.2026, GA on Bedrock 04.12.2026; по сводке 06.12.2026, 08.12.2026): $1.40 input,
+	// $4.40 output, cache read $0.26 — a secondary source (explainx.ai); docs.z.ai did not name a price on 07.12.2026.
+	// The 1M window and low/high/max levels follow the GLM-5.3 sibling; vision input is recorded per the summary's
+	// vendor/sibling data. Always-on reasoning and think tags are the GLM-5.3 contract. Not checked live. Bedrock has
+	// no model id or price in the summary, so no profile key is guessed for it.
+	'glm5.4': {
+		supportsFIM: false,
+		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
+		supportsVision: true,
+		reasoningCapabilities: { supportsReasoning: true, canTurnOffReasoning: false, canIOReasoning: true, openSourceThinkTags: ['<think>', '</think>'], reasoningSlider: { type: 'effort_slider', values: ['low', 'high', 'max'], default: 'high' } },
+		contextWindow: 1_000_000, reservedOutputTokenSpace: 32_768,
+		cost: { input: 1.40, cache_read: 0.26, output: 4.40 },
 	},
 	// Kimi K3.1 Pro (23.10.2026): the same parameter contract as K3 (always reasons, low/high/max, default max on the Open
 	// Platform and high on Kimi Code), 1M window, but its own price — a fifth cheaper on input and a third on output.
@@ -813,12 +839,21 @@ const extensiveModelOptionsFallback: VoidStaticProviderInfo['modelOptionsFallbac
 	if (lower.includes('deepseek-r1') || lower.includes('deepseek-reasoner')) { return toFallback(openSourceModelOptions_assumingOAICompat, 'deepseekR1'); }
 	if (lower.includes('deepseek') && lower.includes('v2')) { return toFallback(openSourceModelOptions_assumingOAICompat, 'deepseekCoderV2'); }
 	if (lower.includes('deepseek') && lower.includes('v3')) { return toFallback(openSourceModelOptions_assumingOAICompat, 'deepseekCoderV3'); }
+	// DeepSeek V4.1-Flash-1214 (по сводке 15.12.2026): the narrow branch stays above `deepseek-v4`, otherwise the
+	// new id gets the generic 128K V4 profile with no vision and zero cost. The exact profile comes from the
+	// DeepSeek provider table; the aggregator catalog still overrides its price and window
+	if (lower.includes('deepseek-v4.1') || lower.includes('deepseek4.1') || (lower.includes('deepseek') && lower.includes('1214'))) {
+		return { ...deepseekModelOptions['deepseek-v4.1-flash-1214'], modelName, recognizedModelName: 'deepseek-v4.1-flash-1214' };
+	}
 	// `deepseek-v4*` and any unrecognised `deepseek-*` default to V4 (current generation,
 	// 128K context). Before the catalog-based capabilities layer, this fallback was V3
 	// with a stale 32K window — caused `deepseek-v4-pro` users to see 81% context fill
 	// when the real prompt was 17K tokens. See model-stalls #001-#004.
 	if (lower.includes('deepseek-v4') || lower.includes('deepseek4')) { return toFallback(openSourceModelOptions_assumingOAICompat, 'deepseekV4'); }
 	if (lower.includes('deepseek')) { return toFallback(openSourceModelOptions_assumingOAICompat, 'deepseekV4'); }
+
+	// Amazon Ergo (по сводке 12.12.2026, 15.12.2026): open weights, 869K context; vision/reasoning are not stated
+	if (lower.includes('ergo')) { return toFallback(openSourceModelOptions_assumingOAICompat, 'amazonErgo'); }
 
 	// MiniMax (M3 = 1M ctx, multimodal, toggleable thinking; M2 = thinking, 204k). Recognized across ANY
 	// openai-compatible provider (built-in aggregators + dynamic .vibe/providers.json) so vision/reasoning/
@@ -851,6 +886,9 @@ const extensiveModelOptionsFallback: VoidStaticProviderInfo['modelOptionsFallbac
 	// price is zero, so the router read them as free. Newer generations map to the newest profile
 	// we know: an approximate price beats a zero that lies.
 	if (lower.includes('glm-4.7') || lower.includes('glm4.7')) { return toFallback(openSourceModelOptions_assumingOAICompat, 'glm4.7'); }
+	// GLM-5.4 (по сводке 06.12.2026, 08.12.2026) goes before 5.3: its own price and vision flag, or 5.4 would borrow
+	// the text-only GLM-5.3 profile
+	if (lower.includes('glm-5.4') || lower.includes('glm5.4')) { return toFallback(openSourceModelOptions_assumingOAICompat, 'glm5.4'); }
 	// A newer generation gets its own branch: falling through to the previous one's profile gave GLM-5.3 an «off»
 	// that answers 400 and K3 a fifth of its price. Flash is left to the family profile: nothing says it cannot turn off
 	if (lower.includes('glm-5.3') && !lower.includes('flash')) { return toFallback(openSourceModelOptions_assumingOAICompat, 'glm5.3'); }
@@ -1243,6 +1281,21 @@ const openAIModelOptions = { // https://platform.openai.com/docs/pricing
 	// GPT-6 (Astra 2026-09-03, Sol and Luna 2026-09-22; developers.openai.com/api/docs/models, checked 2026-09-23).
 	// 1,050,000 tokens in total with up to 128,000 of output, so the input budget is 922,000. Function
 	// calling with reasoning works only on Responses — see `wireProtocolOfModel` in openAISettings.
+	// GPT-6.3 Astra (released 11.12.2026; по сводке 12.12.2026, 13.12.2026): PAYG $8 input / $40 output, cache read
+	// $0.40, the same rates as GPT-6.2 Astra. Native audio/video input and a persistent mode up to 24 hours per task
+	// have no field in VibeideStaticModelInfo and are not recorded here. The summary gives no window or reasoning
+	// ladder for 6.3: the 1,050,000 / 128,000 window and the always-on five-level slider follow gpt-6-astra.
+	'gpt-6.3-astra': {
+		contextWindow: 1_050_000,
+		reservedOutputTokenSpace: 128_000,
+		cost: { input: 8.00, cache_read: 0.40, output: 40.00 },
+		downloadable: false,
+		supportsFIM: false,
+		supportsVision: true,
+		specialToolFormat: 'openai-style',
+		supportsSystemMessage: 'developer-role',
+		reasoningCapabilities: { supportsReasoning: true, canTurnOffReasoning: false, canIOReasoning: false, reasoningSlider: { type: 'effort_slider', values: ['low', 'medium', 'high', 'xhigh', 'max'], default: 'medium' } },
+	},
 	'gpt-6-astra': {
 		contextWindow: 1_050_000,
 		reservedOutputTokenSpace: 128_000,
@@ -1486,6 +1539,8 @@ const openAICompatIncludeInPayloadReasoning = (reasoningInfo: SendableReasoningI
 /** OpenAI ids outside the table, narrow patterns first (see `firstMatchingProfile`). */
 const openAIFallbackProfiles: ReadonlyArray<readonly [RegExp, keyof typeof openAIModelOptions]> = [
 	// GPT-6 has no bare alias; an unnamed tier borrows the middle one rather than guessing high or low.
+	// GPT-6.3 Astra is narrower and must stay above the old Astra pattern ($8/$40 instead of $10/$50).
+	[/gpt-6\.3.*astra/, 'gpt-6.3-astra'],
 	[/gpt-6.*astra/, 'gpt-6-astra'],
 	[/gpt-6.*luna/, 'gpt-6-luna'],
 	[/gpt-6.*terra/, 'gpt-6.1-terra'],
@@ -1847,6 +1902,18 @@ const deepseekFlash = {
 
 const deepseekModelOptions = {
 	'deepseek-flash': deepseekFlash,
+	// DeepSeek V4.1-Flash-1214 (по сводке 15.12.2026): exact API id `deepseek-v4.1-flash-1214`, 1,048,576 context,
+	// vision input, 552B backbone. Reasoning defaults to high and takes none/low/high/max, so the slider covers
+	// low/high/max and the off position sends `none`; prices are unchanged from `deepseek-flash`. The summary names
+	// context/levels only from the V4 profile — alignment with the provider was not checked live, and the existing
+	// broad `deepseek` quirks (reasoning_content roundtrip, forced tool_choice) are inherited unverified.
+	'deepseek-v4.1-flash-1214': {
+		...deepseekApiBase,
+		reasoningCapabilities: { supportsReasoning: true, canTurnOffReasoning: true, canIOReasoning: true, reasoningOffEffort: 'none', reasoningSlider: { type: 'effort_slider', values: ['low', 'high', 'max'], default: 'high' } },
+		contextWindow: 1_048_576,
+		supportsVision: true,
+		cost: deepseekFlash.cost,
+	},
 	'deepseek-v4-pro': {
 		...deepseekApiBase,
 		supportsVision: false,
@@ -1864,8 +1931,15 @@ const deepseekModelOptions = {
 const deepseekSettings: VoidStaticProviderInfo = {
 	modelOptions: deepseekModelOptions,
 	// An id the list does not know yet still gets native tools: without a profile it would silently fall into XML mode
-	// The text-only Pro profile keeps the vision gate shut, and its dearer price makes the estimate err high, not free
-	modelOptionsFallback: modelName => ({ ...deepseekModelOptions['deepseek-v4-pro'], modelName, recognizedModelName: 'deepseek-v4-pro' }),
+	// V4.1-Flash-1214 gets its own profile first; any other unknown id falls to the text-only Pro profile, which keeps
+	// the vision gate shut, and its dearer price makes the estimate err high, not free
+	modelOptionsFallback: modelName => {
+		const lower = modelName.toLowerCase();
+		if (lower.includes('deepseek-v4.1') || lower.includes('deepseek4.1') || lower.includes('1214')) {
+			return { ...deepseekModelOptions['deepseek-v4.1-flash-1214'], modelName, recognizedModelName: 'deepseek-v4.1-flash-1214' };
+		}
+		return { ...deepseekModelOptions['deepseek-v4-pro'], modelName, recognizedModelName: 'deepseek-v4-pro' };
+	},
 	providerReasoningIOSettings: {
 		// reasoning: OAICompat +  response.choices[0].delta.reasoning_content // https://api-docs.deepseek.com/guides/reasoning_model
 		input: { includeInPayload: openAICompatIncludeInPayloadReasoning },
@@ -2483,6 +2557,30 @@ const minimaxM31Flash = {
 	reasoningCapabilities: { supportsReasoning: true, canTurnOffReasoning: false, canIOReasoning: true, reasoningSlider: { type: 'effort_slider', values: ['low', 'medium', 'high', 'xhigh', 'max'], default: 'high' } },
 } as const satisfies VibeideStaticModelInfo;
 
+// MiniMax-M4 (released 03.12.2026; по сводке 04.12.2026, 05.12.2026): 1M context, vision input, $0.80 / $3.10,
+// cache read $0.05 across the whole 1M window, five effort levels. Included in every paid M Plan tier (Go / Explore /
+// Build), not in Free; quota drains faster. The summary names neither the default level nor an off switch — the slider
+// defaults to high and reasoning cannot be turned off, matching M3.1. Protocol fields were not checked live.
+// MiniMax-M4-Highspeed (по сводке 18.12.2026): the same model at 200+ tok/s (2-3x the standard 82), exactly twice the
+// price — $1.60 / $6.20, cache read $0.10. Its inclusion in M Plan is not stated in the summary.
+// Use Highspeed for interactive large-context sessions, M4 / M3.1 for background work.
+const minimaxM4 = {
+	contextWindow: 1_000_000,
+	reservedOutputTokenSpace: 8_192,
+	cost: { input: 0.80, output: 3.10, cache_read: 0.05 },
+	downloadable: false,
+	supportsFIM: false,
+	supportsVision: true,
+	specialToolFormat: 'openai-style',
+	supportsSystemMessage: 'system-role',
+	reasoningCapabilities: { supportsReasoning: true, canTurnOffReasoning: false, canIOReasoning: true, reasoningSlider: { type: 'effort_slider', values: ['low', 'medium', 'high', 'xhigh', 'max'], default: 'high' } },
+} as const satisfies VibeideStaticModelInfo;
+
+const minimaxM4Highspeed = {
+	...minimaxM4,
+	cost: { input: 1.60, output: 6.20, cache_read: 0.10 },
+} as const satisfies VibeideStaticModelInfo;
+
 const minimaxModelOptions = {
 	// M3: 1M-token context (MSA architecture), native multimodality, three thinking modes via
 	// `thinking:{type}`: 'adaptive' (model decides per request; the API default), 'enabled'
@@ -2511,6 +2609,8 @@ const minimaxModelOptions = {
 	// Уровни low…max, без уровня вендор ставит max и жжёт лимит подписки, поэтому ползунок всегда шлёт уровень
 	// Рассуждение приходит полем `reasoning_content`, а не тегами в content
 	'MiniMax-M3.1-Flash': minimaxM31Flash,
+	'MiniMax-M4': minimaxM4,
+	'MiniMax-M4-Highspeed': minimaxM4Highspeed,
 	// Прежний id: до релиза модель обслуживалась только по подписке M Plan, и поштучной цены у неё не было
 	// Из списков вендора он исчез, но у пользователей остался в настройках — профиль тот же, цена по релизной Flash как оценка:
 	// ноль читался бы как бесплатная модель, а ставка M3 завышала бы вдвое
@@ -2555,13 +2655,15 @@ const minimaxModelOptions = {
 
 /**
  * The MiniMax profile of an id outside the table, by generation:
- * `text-01` → the non-thinking 1M-context Text-01, `m3.1` → M3.1, `m3` → the 1M-context M3, anything else → M2
+ * `text-01` → the non-thinking 1M-context Text-01, `m4` → M4 (Highspeed when named), `m3.1` → M3.1, `m3` → the 1M-context M3, anything else → M2
  * Text-01 comes first: it does not think at all, and the M2 profile would send it a reasoning level it has no use for
+ * M4 comes before M3: the broad M3 branch would give Highspeed M3 pricing and the M3 thinking contract
  * M3.1 comes before M3: its thinking cannot be switched off, and the M3 profile would send `thinking: disabled`, a 400
  * Любой id поколения M3.1 уходит на релизный профиль; прежний Preview в таблице есть как запись, поэтому находится точным id
  */
 function minimaxProfileOf(modelName: string): keyof typeof minimaxModelOptions {
 	if (/text-?01/i.test(modelName)) { return 'MiniMax-Text-01'; }
+	if (/m-?4/i.test(modelName)) { return /highspeed/i.test(modelName) ? 'MiniMax-M4-Highspeed' : 'MiniMax-M4'; }
 	return /m-?3[.-]1/i.test(modelName) ? 'MiniMax-M3.1-Flash' : /m-?3/i.test(modelName) ? 'MiniMax-M3' : 'MiniMax-M2';
 }
 

@@ -47,6 +47,8 @@ suite('ModelQuirks — настоящий каталог resources/model-quirks.
 		// The catalogue leaves the flag unset
 		['deepseek-v4-pro', { forceEmptyReasoning: true, mirrorReasoningContent: true, toolCallsInText: undefined, forcedToolChoiceUnsupported: true }],
 		['deepseek-flash', { forceEmptyReasoning: true, mirrorReasoningContent: true, toolCallsInText: undefined, forcedToolChoiceUnsupported: true }],
+		// V4.1-Flash-1214 наследует широкое правило deepseek: живьём его поля не проверялись (сводка 15.12.2026)
+		['deepseek-v4.1-flash-1214', { forceEmptyReasoning: true, mirrorReasoningContent: true, forcedToolChoiceUnsupported: true }],
 		['kimi-k2.6', { temperature: 1.0, topP: 0.95, mirrorReasoningContent: true }],
 		// K3 — preserved-thinking-history: наследует зеркалирование, а не общий пресет `kimi`.
 		['kimi-k3', { temperature: 1.0, topP: 0.95, mirrorReasoningContent: true }],
@@ -66,6 +68,9 @@ suite('ModelQuirks — настоящий каталог resources/model-quirks.
 		['minimax-m3.1-flash-preview', { mirrorReasoningContent: true, reasoningAsThinkTags: false, adaptiveThinking: true, forcedToolChoiceUnsupported: true, topP: undefined }],
 		['minimax-m3.1-flash', { mirrorReasoningContent: true, reasoningAsThinkTags: false, adaptiveThinking: true, forcedToolChoiceUnsupported: true, topP: undefined }],
 		['minimax-m3', { mirrorReasoningContent: true, reasoningAsThinkTags: true }],
+		// M4 и Highspeed присылают рассуждение полем reasoning_content, а не тегами <think>, как остальное семейство
+		['minimax-m4', { mirrorReasoningContent: true, reasoningAsThinkTags: false, forcedToolChoiceUnsupported: true }],
+		['minimax-m4-highspeed', { mirrorReasoningContent: true, reasoningAsThinkTags: false, forcedToolChoiceUnsupported: true }],
 		// Text-01 does not think: the family's empty reasoning slot, mirroring and <think> parsing are switched off for it
 		['minimax-text-01', { forceEmptyReasoning: false, mirrorReasoningContent: false, reasoningAsThinkTags: false, forcedToolChoiceUnsupported: true, topK: 40 }],
 		['glm-5.1', { temperature: 1.0 }],

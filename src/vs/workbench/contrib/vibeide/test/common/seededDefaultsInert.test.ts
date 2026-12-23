@@ -206,6 +206,49 @@ suite('засеянное окружение .vibe: что включено, а 
 	});
 
 	/**
+	 * Новые записи каталога: MiniMax-M4 и Highspeed на обоих маршрутах, GLM-5.4 у Z.AI.
+	 * Цифры — по сводкам 04.12.2026, 05.12.2026, 06.12.2026, 08.12.2026 и 18.12.2026.
+	 */
+	test('MiniMax-M4, M4-Highspeed и GLM-5.4 в каталоге: цены, окно и уровни из сводок', () => {
+		const minimax = parseProvidersFile(seed('providers/minimax.jsonc'));
+		const zai = parseProvidersFile(seed('providers/zai.jsonc'));
+		assert.ok(minimax.ok, 'minimax.jsonc не разобрался');
+		assert.ok(zai.ok, 'zai.jsonc не разобрался');
+		const pick = (m: { id: string; contextWindow?: number; vision?: boolean; cost?: unknown; toolFormat?: string; reasoning?: unknown } | undefined) => m && ({
+			id: m.id,
+			contextWindow: m.contextWindow,
+			vision: m.vision,
+			cost: m.cost,
+			toolFormat: m.toolFormat,
+			reasoning: m.reasoning,
+		});
+		const model = (parsed: typeof minimax, providerId: string, id: string) => {
+			const providers = parsed.ok ? parsed.providers : [];
+			return providers.find(p => p.id === providerId)?.models?.static?.find(m => m.id === id);
+		};
+		const levels = ['low', 'medium', 'high', 'xhigh', 'max'];
+		assert.deepStrictEqual([
+			pick(model(minimax, 'minimax', 'MiniMax-M4')),
+			pick(model(minimax, 'minimax', 'MiniMax-M4-Highspeed')),
+			pick(model(minimax, 'minimax-anthropic', 'MiniMax-M4')),
+			pick(model(minimax, 'minimax-anthropic', 'MiniMax-M4-Highspeed')),
+		], [
+			{ id: 'MiniMax-M4', contextWindow: 1000000, vision: true, cost: { input: 0.8, output: 3.1, cacheRead: 0.05 }, toolFormat: undefined, reasoning: { canTurnOff: false, effort: levels } },
+			{ id: 'MiniMax-M4-Highspeed', contextWindow: 1000000, vision: true, cost: { input: 1.6, output: 6.2, cacheRead: 0.1 }, toolFormat: undefined, reasoning: { canTurnOff: false, effort: levels } },
+			{ id: 'MiniMax-M4', contextWindow: 1000000, vision: true, cost: { input: 0.8, output: 3.1, cacheRead: 0.05 }, toolFormat: 'anthropic', reasoning: { canTurnOff: false, effort: levels } },
+			{ id: 'MiniMax-M4-Highspeed', contextWindow: 1000000, vision: true, cost: { input: 1.6, output: 6.2, cacheRead: 0.1 }, toolFormat: 'anthropic', reasoning: { canTurnOff: false, effort: levels } },
+		]);
+		assert.deepStrictEqual(pick(model(zai, 'zai', 'glm-5.4')), {
+			id: 'glm-5.4',
+			contextWindow: 1000000,
+			vision: true,
+			cost: { input: 1.4, output: 4.4, cacheRead: 0.26 },
+			toolFormat: undefined,
+			reasoning: { canTurnOff: false, effort: ['low', 'high', 'max'] },
+		});
+	});
+
+	/**
 	 * Гейт на даты в наборе, а не соглашение о них.
 	 *
 	 * WHY: `cost*` сломалось у соседа именно потому, что договорённость о написании поля не была
