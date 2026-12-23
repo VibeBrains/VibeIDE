@@ -57,15 +57,15 @@ suite('засеянное окружение .vibe: что включено, а 
 	});
 
 	/**
-	 * A rule that changes how the agent works on every turn ships OFF: the user switches it on with `alwaysApply: true`.
-	 * Off here means «listed as available, body not injected» — the same state the settings panel labels «по запросу».
+	 * Бригадир включён в наборе намеренно: строку статуса даёт хук движка, а выключается правило проектным.
+	 * В промпте каждого хода — `alwaysApply: true`, активация `inject`.
 	 */
-	test('правило «бригадир» засевается выключенным: в списке доступных, но не в промпте', () => {
+	test('правило «бригадир» засевается включённым: в промпте каждого хода', () => {
 		const parsed = parseRuleFrontmatter(seed('rules/brigadier.mdc'));
 		const meta = { alwaysApply: parseAlwaysApply(parsed.frontmatter), triggers: parseTriggers(parsed.frontmatter), globs: parseGlobs(parsed.frontmatter) };
 		assert.deepStrictEqual({ meta, activation: decideRuleActivation(meta, { userText: 'бригадир, экономим токены' }) }, {
-			meta: { alwaysApply: false, triggers: [], globs: [] },
-			activation: 'index',
+			meta: { alwaysApply: true, triggers: [], globs: [] },
+			activation: 'inject',
 		});
 		assert.ok(parsed.frontmatter['description'], 'у правила нет description — в списке доступных оно будет безымянным');
 	});
