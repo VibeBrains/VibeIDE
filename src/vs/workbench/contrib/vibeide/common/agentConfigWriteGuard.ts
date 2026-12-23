@@ -34,7 +34,17 @@ const PROTECTED_VIBE_FILES: ReadonlySet<string> = new Set([
 ]);
 
 /** A folder with this name under `.vibe` is protected together with everything inside it. */
-const PROTECTED_VIBE_FOLDERS: ReadonlySet<string> = new Set(['skills', 'rules', 'providers']);
+const PROTECTED_VIBE_FOLDERS: ReadonlySet<string> = new Set(['skills', 'rules', 'providers', 'acceptance']);
+
+/**
+ * Папка тестов приёмки в проекте: `test/acceptance/…` или `tests/acceptance/…` на любой глубине.
+ *
+ * WHY: тесты приёмки — это запись «что значит готово», сделанная до кода. Инструмент, который умеет их
+ * править, умеет подогнать проверку под факт, и гейт сборки превращается в украшение. Тесты в остальных папках
+ * агент пишет как раньше: они и есть его работа.
+ */
+const ACCEPTANCE_PARENT_FOLDERS: ReadonlySet<string> = new Set(['test', 'tests']);
+const ACCEPTANCE_FOLDER = 'acceptance';
 
 /** Where VibeMemory keeps the team tokens an MCP helper prints — the one MCP token store on disk. */
 const VIBE_MEMORY_TOKEN_SEGMENTS: readonly string[] = ['.vibememory', 'tokens'];
@@ -74,6 +84,7 @@ export function isProtectedAgentConfigPath(path: string, options: AgentConfigWri
 
 	const vibeRoots = protectedVibeRoots(options);
 	const tokenRoots = tokenStorageRoots(options);
+	const workspaceRoots = options.workspaceRoots.map(normalizePath);
 	for (const target of targets) {
 		for (const root of vibeRoots) {
 			const relative = relativeUnder(root, target, ignoreCase);
@@ -89,6 +100,9 @@ export function isProtectedAgentConfigPath(path: string, options: AgentConfigWri
 			if (isRoot || isFile || isFolder) {
 				return localize('vibeide.agentConfigWriteGuard.config', "Запись в {0} отклонена: это конфигурация агента, её правит человек в IDE, а не инструменты агента.", path);
 			}
+		}
+		if (isAcceptanceTestPath(target, workspaceRoots, ignoreCase)) {
+			return localize('vibeide.agentConfigWriteGuard.acceptance', "Запись в {0} отклонена: это тест приёмки — запись «что значит готово», её пишет человек, а инструменты агента не подгоняют её под факт.", path);
 		}
 		for (const root of tokenRoots) {
 			if (relativeUnder(root, target, ignoreCase) !== undefined) {
@@ -179,4 +193,21 @@ function normalizePath(path: string): string {
 		segments.push(segment);
 	}
 	return prefix + segments.join('/');
+}
+
+/** `test/acceptance/…` или `tests/acceptance/…` под корнем проекта — сама папка и всё внутри неё. */
+function isAcceptanceTestPath(target: string, workspaceRoots: readonly string[], ignoreCase: boolean): boolean {
+	for (const root of workspaceRoots) {
+		const relative = relativeUnder(root, target, ignoreCase);
+		if (relative === undefined) {
+			continue;
+		}
+		const segments = relative.split('/').map(segment => fold(segment, ignoreCase));
+		for (let i = 0; i + 1 < segments.length; i++) {
+			if (ACCEPTANCE_PARENT_FOLDERS.has(segments[i]) && segments[i + 1] === ACCEPTANCE_FOLDER) {
+				return true;
+			}
+		}
+	}
+	return false;
 }

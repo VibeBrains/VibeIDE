@@ -7,6 +7,7 @@
 import * as assert from 'assert';
 import {
 	DEFAULT_EDIT_RISK_THRESHOLDS,
+	isAcceptanceTestFile,
 	isCriticalFile,
 	isTestFile,
 	scoreEditRisk,
@@ -33,6 +34,22 @@ suite('editRiskScoring', () => {
 				['src/latest/api.ts', 'app/protest/main.ts', 'src/test/a.ts', 'src/tests/a.ts', 'a/__tests__/b.ts', 'src/a.test.ts', 'test_helper.py']
 					.map(isTestFile),
 				[false, false, true, true, true, true, true]);
+		});
+
+		test('тест приёмки узнаётся по папке, а не по слову в имени', () => {
+			assert.deepStrictEqual(
+				['test/acceptance/export.test.ts', 'src/x/tests/acceptance/cases/a.ts', 'Test/Acceptance/a.ts', 'test/export.test.ts', 'src/acceptance/widget.ts', 'test/acceptance-tests/a.ts']
+					.map(isAcceptanceTestFile),
+				[true, true, true, false, false, false]);
+		});
+
+		test('правка теста приёмки — высокий риск, а не снижение, как у обычного теста', () => {
+			// Тест приёмки — запись «что значит готово»; агент, умеющий его подогнать под факт, обходит гейт
+			const acceptance = scoreEditRisk(edit({ filePath: 'test/acceptance/export.test.ts' }));
+			const ordinary = scoreEditRisk(edit({ filePath: 'test/export.test.ts' }));
+			assert.strictEqual(acceptance.riskLevel, 'HIGH');
+			assert.strictEqual(ordinary.riskLevel, 'LOW');
+			assert.ok(acceptance.riskFactors.some(factor => /приёмки/i.test(factor)));
 		});
 
 		test('критические файлы узнаются по имени, а не по вхождению подстроки', () => {

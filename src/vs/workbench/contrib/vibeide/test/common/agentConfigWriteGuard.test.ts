@@ -106,4 +106,44 @@ suite('agentConfigWriteGuard — защищённые пути конфигур�
 			внеКорня: protectedIn(posix, '/var/secure/mcp-tokens/team.json'),
 		}, { поУмолчанию: true, явныйКорень: true, внеКорня: false });
 	});
+
+	test('тесты приёмки защищены: агент не подгоняет их под факт', () => {
+		assert.deepStrictEqual({
+			вПапкеТестов: protectedIn(posix, '/work/proj/test/acceptance/export.test.ts'),
+			вTests: protectedIn(posix, '/work/proj/tests/acceptance/spec.ts'),
+			вПодпапке: protectedIn(posix, '/work/proj/src/foo/test/acceptance/cases/a.ts'),
+			относительный: protectedIn(posix, 'test/acceptance/export.test.ts'),
+			вДомашнемVibe: protectedIn(posix, '.vibe/acceptance/check.sh'),
+			регистр: protectedIn(posix, '/work/proj/Test/Acceptance/export.test.ts'),
+			обходЧерезТочки: protectedIn(posix, '/work/proj/src/../test/acceptance/export.test.ts'),
+			самаПапка: protectedIn(posix, '/work/proj/test/acceptance'),
+			// что остаётся обычным
+			обычныйТест: protectedIn(posix, '/work/proj/test/export.test.ts'),
+			acceptanceВнеТестов: protectedIn(posix, '/work/proj/src/acceptance/widget.ts'),
+			похожееИмя: protectedIn(posix, '/work/proj/test/acceptance-tests/a.ts'),
+			другойПроект: protectedIn(posix, '/work/other/test/acceptance/a.ts'),
+			домашнийВнеVibe: protectedIn(posix, '/Users/alice/test/acceptance/a.ts'),
+		}, {
+			вПапкеТестов: true,
+			вTests: true,
+			вПодпапке: true,
+			относительный: true,
+			вДомашнемVibe: true,
+			регистр: true,
+			обходЧерезТочки: true,
+			самаПапка: true,
+			обычныйТест: false,
+			acceptanceВнеТестов: false,
+			похожееИмя: false,
+			другойПроект: false,
+			домашнийВнеVibe: false,
+		});
+	});
+
+	test('причина отказа у тестов приёмки — своя, с путём', () => {
+		const reason = isProtectedAgentConfigPath('/work/proj/test/acceptance/export.test.ts', posix);
+		assert.ok(reason);
+		assert.match(reason, /test\/acceptance\/export\.test\.ts/);
+		assert.match(reason, /тест/i);
+	});
 });

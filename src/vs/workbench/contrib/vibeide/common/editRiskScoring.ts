@@ -174,6 +174,10 @@ export const isCriticalFile = (filePath: string): boolean =>
 export const isTestFile = (filePath: string): boolean =>
 	TEST_FILE_PATTERNS.some(pattern => pattern.test(filePath));
 
+/** Тест приёмки (`test/acceptance/…`, `tests/acceptance/…`): правка по нему — как правка критического файла. */
+export const isAcceptanceTestFile = (filePath: string): boolean =>
+	/(^|\/)(test|tests)\/acceptance(\/|$)/i.test(filePath);
+
 const clamp01 = (value: number): number => Math.min(1, Math.max(0, value));
 
 const sizeChangeRatio = (input: IEditRiskInput): number | undefined => {
@@ -213,7 +217,11 @@ export function scoreEditRisk(
 		risk += EDIT_RISK_WEIGHTS.criticalFile;
 		riskFactors.push(localize('vibeide.editRisk.critical', "Критический файл: {0} — секреты, сборка или выпуск", fileName));
 	}
-	if (isTestFile(input.filePath)) {
+	if (isAcceptanceTestFile(input.filePath)) {
+		// Снизший риск здесь не выдаётся: тест приёмки — гейт, а не рабочая площадь агента
+		risk += EDIT_RISK_WEIGHTS.criticalFile;
+		riskFactors.push(localize('vibeide.editRisk.acceptanceTest', "Тест приёмки: {0} — запись «что значит готово», её правит человек", fileName));
+	} else if (isTestFile(input.filePath)) {
 		risk += EDIT_RISK_WEIGHTS.testFile;
 		confidenceFactors.push(localize('vibeide.editRisk.testFile', "Тестовый файл — продакшен от правки не меняется."));
 	}
