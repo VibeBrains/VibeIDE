@@ -10289,6 +10289,101 @@ JS), то есть первый случай, где видно поведени
 - [x] **Опора задачи после сжатия истории, часть 2 — диалог на 90%** — ✅ (2026-11-10, next) «Сжать историю» с полем «что сохранить» и заготовкой, «Продолжить», «Остановить»; раз на тред, настройка `vibeide.context.criticalDialog.enabled`; сжатие форсируется на следующем запросе
 - [x] **Правила дизайна, фаза 3** — ✅ (2026-11-10, next) добавлены 8 проверок на текущих полях снимка: `transition-all`, `too-many-fonts`, `too-many-weights`, `three-dot-ellipsis`, `pure-white-surface`, `text-sliver`, `caps-head-under-1.0`, `small-section-heads`; у каждой тест на срабатывание и на молчание, каталог — 96 id
 
+## DIGEST-1201. Сводки 01.12–23.12.2026 одним разбором (2026-12-23)
+
+Двадцать две сводки VibeDigests (`VibeBrains/VibeDigests`, `digests/2026-12-01.md` … `digests/2026-12-23.md`); отдельных файлов за 02.12 и 30.11 нет. Повторы склеены, закрытое не переписано; утверждения о вендорах (цены, окна, даты вывода из эксплуатации, уровни усилия) взяты из сводок и на ключах не проверены.
+
+Сводки 01–08.12 и 09–15.12 сверены с кодом и прошлыми разделами — у таких пунктов приведены пути и строки сверки. Сводки 16–23.12 сверены без грепа по коду: их пункты помечены `⚠ перепроверить`, суть изложена по сводке, а не как отсутствие в коде. Данные по Qwen4-35B-A3B вторичные (aibase); каталог `/v1/models` MiniMax, Z.AI и OpenRouter, реальные цены и квирки новых моделей не проверялись.
+
+Уже сделано или не требует кода:
+- Gemini Carbon ($4/$20) — уже сделано: `.vibe-defaults/providers/google-gemini.jsonc:53,67` (`costAfter`), `modelCapabilities.ts:1691-1705` (12-01)
+- Grok Build — только мониторинг конкурента: ACP-режим и endpoint не появились, запись Cursor Agent есть (`.vibe-defaults/agents.json:117`) (12-01); `/import-claude` — см. «Не про нас»
+- JetBrains Air и Junie — Air открыт ранее (`DIGEST-1129`, строка 10301), Junie как ACP-пресет закрыт (`DIGEST-1110`), запись в `agents.json:137` (12-01, 12-03, 12-14)
+- `auth/status` в ACP — уже сделано: `common/acp/acpProtocol.ts:31,48,340` (ACP v1.29, `DIGEST-1110`, строка 10408); `quota/status` в протоколе отсутствует (12-08)
+- Заголовок ACP-сессии приходит в `session_info_update` (`DIGEST-1110`, строка 10408); заголовки — не проверено (12-10)
+- llama.cpp как провайдер OpenAI — в `DIGEST-1129` (строка 10318); `llama.cpp` b13040 named tools для anthropic — уточнение к тому же пункту (12-05, 12-07)
+- Hermes fail-closed MCP — открытое решение владельца (`docs/roadmap.md:10411`, `:10387`) (12-05)
+- Фоновые агенты (`browser/vibeBackgroundAgentRuntime.ts`) и «внимание» Telegram (`common/telegram/telegramAttention.ts`) уже есть; отдельным пунктом — только проактивный агент между сессиями (12-09)
+- Облачный STT уже есть: `common/voice/vibeVoiceGeminiLive.ts:34` (`gemini-3.5-transcribe-live`), режимы smart/verbatim и словарь до 1000 терминов (`vibeVoiceConfiguration.ts:25–80`) (12-11)
+- Самовозобновление целей частично есть: `common/vibeSubagentHandoffStore.ts:20–56` (тикеты resume с `maxResumes`, `escalateResumeQuota`), голосовые подтверждения — через Telegram (`telegramApprovalPolicy.ts`) (12-14)
+- Muse Glimmer 1.5 — частично уже есть: правило `glimmer` в `resources/model-quirks.json:24-30` (observedAt 2026-08-10), пресет `.vibe-defaults/providers/muse-glimmer-local.jsonc`; версия 1.5 и мультимодальность не проверены (12-19)
+- Unitree RobotSkills — навыки уже есть, тест переносимости входит в «Свой benchmark харнесса» (`docs/roadmap.md:10382`) (12-21)
+- Сжатие картинок у Hermes — уже в roadmap (`HARNESS-1216`, «Ужатие картинок перед отправкой»), отдельно не заводим (12-16, 12-17)
+- GLM-5.4 на Bedrock (12-08) — та же тема, что 12-06, дубль свёрнут
+- Не применимо: 12-01 — Sol без endpoint, H3 (медиа), замедление фронтира; 12-03 — GPT-6 только в Grok Build, endpoint нет; 12-04 — политика open-weights DeepSeek, цены JetBrains/TeamCity, Gemini 4 Live, Hermes v0.23.6 как образец плагинов каналов (рефакторинга моста не требует); 12-05 — независимые замеры TB как калибровка ожиданий, Forge V2/AFlow (паттерн gateway уже есть в ACP-хосте), мид-конверсейшн system instructions (Interactions API, не наш wire `gemini`), Nvidia/Le Monde; 12-06 — DeepInfer deterministic sampling (`seed` у API не гарантирован), Anthropic+OpenAI crypto statement, Kimi Snowflake/K4, напоминание @Cursor→@Build; 12-07 — политика DeepSeek, Partner Day MiniMax, Devin/AWS, Cloudflare PQC, Anthropic pacing, OpenAI Q4; 12-08 — vLLM Sleep, NSA, реклама/OpenAI; 12-10 — Vals Index, Reuters GLM-5.5, llama.cpp SYCL, Dots-звонки; 12-11 — MiniMax M4 arXiv; 12-12 — Anthropic Risk Report; 12-13 — календарь; 12-14 — OpenAI combined allowance; 12-15 — combined allowance, Hermes 1.0.4 в индексе не подтверждён
+
+Нужно сделать:
+
+**Безопасность и доверие:**
+
+- [ ] **Config Guard на `.vibe/agents.json` и доверие** (12-20, 12-21) ⚠ перепроверить — M: по сводке `configGuard` покрывает `providers.json` и `mcp.json`, `agents.json` не покрыт (по знанию, грепом не проверено); расширить `configGuard` на `agents.json`, аудит расширения прав и автозапуска из недоверенной папки; первый файл — `src/vs/workbench/contrib/vibeide/common/vibeConfigGuard.ts`
+- [ ] **TLS-проверка прокси** (12-20) ⚠ перепроверить — M: по сводке проверить кастомные прокси на TLS P-384 и 1.3; первый файл — MCP-gateway (файл не проверен)
+- [ ] **MiniMax M4 safety** (12-17) ⚠ перепроверить — M: по сводке не доверять самооценке M4, перекрёстная проверка результата вторым прогоном или хуком, подтверждения опасных действий не ослаблять, метка в квирках; первый файл — `resources/model-quirks.json`
+- [ ] **Дисциплина агента и роя: стоп-условия** (12-21, 12-22, 12-23) ⚠ перепроверить — S: по сводке добавить в общий сид VibeBrains стоп-условия роя, Anthropic v2 и 14-дневный trail; конституция 12-22 — дельта к тому же пункту; первый файл — `.vibe-defaults/rules/` (общий сид; имя не проверено)
+- [ ] **Песочницы инструментов отдельно от сервиса** (12-21) ⚠ перепроверить — L: по сводке self-hosted Claude Managed Agents: вынести песочницы инструментов из сервиса по образцу; локальный API 127.0.0.1 + Bearer уже есть; первый файл — orchestration/sandbox (не проверено)
+
+**Модели и цены:**
+
+- [ ] **MiniMax M4** (12-04, 12-05) — M: `MiniMax-M4`, 5 уровней effort, vision, $0.80/$3.10; добавить в static обоих маршрутов `minimax.jsonc`, профиль в `minimaxModelOptions` (сейчас `minimaxProfileOf` для M4 отдаёт M2: 204K и цену $0.30/$1.20 — `modelCapabilities.ts:2563-2565`), квирк рассуждения/effort (широкое правило `minimax` даёт `reasoningAsThinkTags:true`); первый файл — `.vibe-defaults/providers/minimax.jsonc`, затем `src/vs/workbench/contrib/vibeide/common/modelCapabilities.ts`
+- [ ] **MiniMax-M4-Highspeed** (12-18) ⚠ перепроверить — S: по сводке добавить id и цену $1.60/$6.20; правило выбора: Highspeed для интерактивных больших контекстов, M4/M3.1 — фон; проверить квирки M4; первый файл — `.vibe-defaults/providers/` MiniMax (имя не проверено)
+- [ ] **Amazon Ergo 1.0** (12-04, 12-05) — S/M: 1.1T/55B, OpenRouter/Bedrock/llama.cpp; профиль модели (цены/окно) — в `modelCapabilities.ts` Ergo нет, неизвестный id падает в дефолт с нулевой ценой; провайдеры OpenRouter и Bedrock уже с `fetch:true`; первый файл — `src/vs/workbench/contrib/vibeide/common/modelCapabilities.ts`
+- [ ] **GLM-5.4** (12-06, 12-08) — M: API Z.ai с 02.12 и GA на Bedrock 04.12; статическая запись и цена в пресете Z.AI (сейчас только `glm-5.3`), ветка `glm-5.4` в fallback (сейчас `glm-5.4` попадает в общую `glm`-ветку `:856-857`, не в `glm5.3`), опционально канал Bedrock; первый файл — `.vibe-defaults/providers/zai.jsonc`, затем `modelCapabilities.ts:856`
+- [ ] **GPT-6.3 Astra** (12-12, 12-13) — M: регэксп `gpt-6.*astra` (`modelCapabilities.ts:1489`) уже ловит `gpt-6.3-astra`, но ведёт на старый `gpt-6-astra` ($10/$50, строка 1240-е); цены $8/$40, кэш $0.40, аудио/видео, persistent mode не заведены; первый файл — `src/vs/workbench/contrib/vibeide/common/modelCapabilities.ts`
+- [ ] **Депрекация Gemini 4 Argon с 15.12 и lyria** (12-05, 12-11, 12-15) — S: `deprecation` в профиле Argon отсутствует (`modelCapabilities.ts:1691`, механизм уже есть — `:76-85`); маршрутизация Argon → Carbon с 15.12, маппинга в `modelDeprecation.ts` и `modelCapabilities.ts` не найдено; в `.vibe-defaults/providers/google-gemini.jsonc` до сих пор статикой `gemini-4-argon` (строка 49) и `gemini-4-carbon` (строка 62) — убрать статику argon и `lyria-realtime-exp`; заодно проверить отображение маршрута 2.5 Pro → 3.8 Flash; первый файл — `src/vs/workbench/contrib/vibeide/common/modelCapabilities.ts:1691` (+ `.vibe-defaults/providers/google-gemini.jsonc`)
+- [ ] **Gemini: запись кэша 1.25× с 12.01.2027** (12-12) — S: в `modelCapabilities.ts` не найдено; учесть в цене или пометке gemini-профиля; первый файл — `src/vs/workbench/contrib/vibeide/common/modelCapabilities.ts`
+- [ ] **Gemini Helium GA** (12-19) ⚠ перепроверить — S/M: по сводке профиль и цены $1.50/$7.50, 1M, 5 уровней усилия; квирки AUTO video и PDF page_image; первый файл — `.vibe-defaults/providers/gemini*.jsonc` (не проверен), затем `resources/model-quirks.json`
+- [ ] **Muse Ember 1.1: цена $0.07/$0.35** (12-12, 12-15) — S: профиль `museEmber` есть (`modelCapabilities.ts:714–724`), но цена старая $0.10/$0.50; новая цена с 15.12 и конец бесплатного периода не отражены; обновить cost и комментарий; первый файл — `src/vs/workbench/contrib/vibeide/common/modelCapabilities.ts`
+- [ ] **DeepSeek V4.1-Flash-1214** (12-15) — S/M: в `deepseekModelOptions` (`modelCapabilities.ts:1848–1861`) нет ни `1214`, ни `deepseek-v4.1`, неизвестный id падает в `modelOptionsFallback` → `deepseek-v4-pro` (без vision, дороже, `:1868`); новый профиль/алиас и fallback, уровни `none/low/high/max`, квирки; уровни reasoning и необходимость quirks сверены только по профилю DeepSeek V4 — не проверено; первый файл — `src/vs/workbench/contrib/vibeide/common/modelCapabilities.ts`
+- [ ] **DeepSeek V4.1-Flash-1214 в MiniMax M Plan** (12-19) ⚠ перепроверить — S/M: по сводке добавить в провайдер MiniMax, сверить id через `/v1/models`, правило выбора для сложных задач в подписке, проверить streaming/tools; первый файл — `.vibe-defaults/providers/` MiniMax (имя не проверено)
+- [ ] **Opus 5.6 и Sonnet 5.6** (12-22, 12-23) ⚠ перепроверить — S/M: по сводке профили и квирки для id `claude-opus-5-6` и `claude-sonnet-5-6`, уровни Medium/High/Max, проверить temperature/topP, прогнать 5.6 против 5.5; внести tbench 70.3/69.4 и Vals 67.17/62.63; `resources/model-quirks.json` датирован 2026-09-25; первый файл — `resources/model-quirks.json`, затем `.vibe-defaults/providers/anthropic*.jsonc` (не проверено)
+- [ ] **Kimi K3.2 Flash: заготовка** (12-23) ⚠ перепроверить — S/M: по сводке API ещё не открыт; заготовка провайдера `protocol: anthropic`, `https://api.kimi.ai/`, id `k3.2-flash`; квирки: ограничить effort, строгие границы каталогов; первый файл — `.vibe-defaults/providers/moonshot-kimi.jsonc`
+- [ ] **GPT-5.6 Sol/Terra: чистка** (12-23) ⚠ перепроверить — S/M: по сводке пройти 4 слоя `.vibe/providers/` и `.vibe/pipelines.json`, убрать или заменить `gpt-5.6-sol` и `gpt-5.6-terra`, live `/v1/models` должен подсвечивать мёртвые id; первый файл — `.vibe-defaults/pipelines.json`, затем `.vibe-defaults/providers/`
+- [ ] **Mistral 5 Flash/Nano как дешёвый исполнитель** (12-18, 12-19) ⚠ перепроверить — S/M: по сводке профили и цены $0.21/$0.60 и $0.105/$0.30, 1M; проверить streaming/tools; в Ollama не добавлять; первый файл — `.vibe-defaults/providers/mistral*.jsonc` (имя не проверено)
+- [ ] **Таблица «совета моделей»: ориентиры и разброс** (12-13, 12-14, 12-15, 12-16, 12-17) ⚠ перепроверить — S: в `common/modelCouncil.ts` таблицы эталонных цифр не найдено (где хранится — не проверено); обновить ориентиры Vals/tbench: Astra tbench 68.2 и Vals 68.69; Vals TB — Astra 71.72, Fable 5.2 66.16, K3.1 Pro 64.14, Opus 5.5 62.12, M4 44.95 (#30 и #36); разброс M4 58.54 против 44.95 — пометка «не верить одному бенчу»; по сводке 16–17.12 — строки DeepSeek: 1017 Vals 30.30, 1214 независимое tbench 57.0 основным, вендор 61.1 вторично, пересмотреть класс дешёвого исполнителя; первый файл — `src/vs/workbench/contrib/vibeide/common/modelCouncil.ts` (таблица не найдена — уточнить место), по сводке 16–17.12 — `.vibe-defaults/` общего сида VibeBrains (точный файл таблицы не проверен)
+- [ ] **Ломатель и механический верификатор (Proof Finder, Lean 4)** (12-15) — M: правило в общий сид и адверсариальный проход в совете; в `.vibe-defaults/rules/` такого правила нет, `prompts/deep-review.md:24` близок, но не то; первый файл — `.vibe-defaults/rules/` (+ `common/modelCouncil.ts`)
+
+**Локальные модели:**
+
+- [ ] **Qwen4-35B-A3B локально** (12-07, 12-08, 12-09) — S/M (плюс research): open-weights, 3B активных, 1M, мультимодальная; данные вторичные (aibase); после проверки первоисточника завести локальный провайдер через Ollama/vLLM и квирк (правила `qwen4` в `model-quirks.json` нет; fallback `qwen4→qwen4Max` уже есть, `modelCapabilities.ts:839` — проверить, подходит ли локальной 35B цена и уровни); в `.vibe-defaults/providers/` провайдера нет; первый файл — `.vibe-defaults/providers/ollama.jsonc`, затем `resources/model-quirks.json`
+- [ ] **MiniCPM5-15B-A2.5B локально** (12-10) — S: в коде и провайдерах нет; завести модель/провайдер и quirks; первый файл — `.vibe-defaults/providers/ollama.jsonc`
+
+**ACP и внешние агенты:**
+
+- [ ] **ACP `quota/status` и `quota/status_update`** (12-08) — M: unstable, Rust SDK v1.23.0; приём уведомления об остатках квот от гостей и показ в статусе внешнего агента; auth-часть уже закрыта стабилизацией (`acpProtocol.ts:31,48`); первый файл — `src/vs/workbench/contrib/vibeide/common/acp/acpProtocol.ts` (рядом `acpCost.ts` и UI агентов)
+- [ ] **ACP: `session/rewind`, `session/fork`, коды ошибок MCP-over-ACP** (12-10, 12-12) — M: в `acpProtocol.ts` и `browser/acp` не найдены (ACP Rust SDK v1.24 / Schema v1.37); расширить `AcpUpdate`/парсер и UI «было → стало»; первый файл — `src/vs/workbench/contrib/vibeide/common/acp/acpProtocol.ts`
+- [ ] **ACP 1.26.0/1.26.1: `token_usage`, `cumulativeUsage`, replay order** (12-17, 12-23) ⚠ перепроверить — M: по сводке показывать расход гостя по `token_usage`/`cumulativeUsage`, проверить replay order и auth/quota snapshots, session options, `session/rewind` на v1 не включать, обновить описание background list; `acpProtocol.ts` разбирает `usage_update` (по знанию), показ токенов в окне не проверен; первый файл — `src/vs/workbench/contrib/vibeide/common/acp/acpProtocol.ts`
+- [ ] **Hermes как ACP-гость: классы сбоя провайдера и восстановление** (12-10, 12-16, 12-17) ⚠ перепроверить — M: по сводке Hermes Agent 1.0.4→1.0.6: структурированный класс сбоя в turnEnd-хук/аудит, сообщение «восстановился после X», человекочитаемые таймауты; обновить `.vibe/agents.json` до 1.0.6 (Hermes Agent 1.0.0 в `agents.json` нет — 12-10); классы ошибок частично в `common/llmErrorRetry.ts` (по знанию, не проверено); первый файл — `.vibe-defaults/hooks.json`, затем `common/llmErrorRetry.ts` (не проверено)
+- [ ] **Пресеты гостей с OAuth Google AI Ultra** (12-10) — S (конфиг): Gemini в сторонних агентах через OAuth; в `.vibe-defaults/agents.json` нет `hermes`, `opencode`, `omp`, `pi` (только claude, openhands, cursor, junie, kimi, web, custom) — проверить совместимость, потом пресет; первый файл — `.vibe-defaults/agents.json`
+- [ ] **Claude Code 2.1.353: stand-in token и навыки через MCP** (12-19) ⚠ перепроверить — M: по сводке приём stand-in token для песочницы Bash и оркестрации; публикация `.vibe/skills/` через MCP; проверить `earlier_results` и x-api-key; навыки из MCP смежны с открытым пунктом `DIGEST-1129` (строка 10307); первый файл — `.vibe-defaults/hooks.json` / MCP-gateway
+
+**Голос:**
+
+- [ ] **Cohere Transcribe 2 / Nano для локального STT** (12-08) — L (фича нового движка; «конфиг», если появится ONNX/sherpa-экспорт): каталог STT сейчас только sherpa-onnx (`t-one`, `gigaam`, `nemo`), Cohere 2/Nano в каталоге нет, нужен новый рантайм (иначе — только облачный Gemini transcribe); первый файл — `.vibe-defaults/voice/sttModels.jsonc`, затем `common/voice/sttModelsCatalog.ts`, `electron-main/voice/vibeVoiceMainService.ts`
+- [ ] **Gemini Transcribe Live 1** (12-11) — S/M: новое имя модели, batch 8 ч, таймкоды и диаризация; облачный STT уже есть (см. «Уже сделано»), новых имён и возможностей в нём нет; первый файл — `src/vs/workbench/contrib/vibeide/common/voice/vibeVoiceGeminiLive.ts`
+
+**Набор VibeBrains:**
+
+- [ ] **PQC-навык в общий сид VibeBrains** (12-05) — S: skill или правило по миграции на пост-квантовую криптографию по шаблону Grok Build Post-Quantum Upgrade; в наборе PQC-навыка нет (`skzi-review` — про ГОСТ/СКЗИ, не post-quantum); первый файл — `.vibe-defaults/skills/<новый>/SKILL.md`
+- [ ] **Gemini Decision 2 для бинарных хуков** (12-17) ⚠ перепроверить — M: по сводке провайдер `protocol: gemini` и endpoint Decisions API; хук «опасно? да/нет» без полного вызова модели; первый файл — `.vibe-defaults/providers/gemini*.jsonc` (имя не проверено), затем `common/hooks/`
+
+**Ход задачи и наблюдение:**
+
+- [ ] **Сводка хода поверх audit-log** (12-20) ⚠ перепроверить — S/M: по сводке краткий человекочитаемый отчёт «что сделано/почему» поверх audit-log и диффов; audit-log есть, дельта — сводка; первый файл — `common/` audit/журнал (файл не проверен)
+- [ ] **Дрейф цели относительно плана** (12-21) ⚠ перепроверить — M: по сводке сверять действия с persistent plan; проверить и подключить производителей loop detector и dead man's switch (по `telegramBridge.md` производителей нет); первый файл — `common/` оркестрация/планы (не проверено)
+- [ ] **Предсуммаризация перед компакцией и пере-подхват цели** (12-14) — M: резюме заранее и пере-подхват цели; resume тикетов уже есть (`common/vibeSubagentHandoffStore.ts:20–56`), предсуммаризация не найдена (`common/compactionAnchor.ts` — пусто по запросу); первый файл — `common/compactionAnchor.ts` / `common/vibeSubagentHandoffStore.ts`
+- [ ] **Миграция навыков и MCP при смене слоя + Agents Window** (12-14) — M/L: мастер переноса настроек и окно наблюдения за агентами; идеи из сводки про JetBrains Air / AI Assistant deprecated (сам Air учтён в `DIGEST-1129`); первый файл — `src/vs/workbench/contrib/vibeide/browser/providerMigrationNotice.ts` / `browser/acp/`
+- [ ] **Проактивный агент между сессиями (Dots)** (12-09) — M/L: фоновый наблюдатель и экран активности; фоновые агенты и «внимание» Telegram уже есть, проактивного агента между сессиями не найдено; первый файл — `src/vs/workbench/contrib/vibeide/browser/vibeBackgroundAgentRuntime.ts`
+- [ ] **Картинки из `mcp_tool_result`** (12-20) ⚠ перепроверить — M: по сводке визуальные результаты `mcp_tool_result` в diffs и previews; первый файл — MCP-gateway (файл не проверен)
+- [ ] **SpannerCG как MCP-сервер графа кода** (12-20) ⚠ перепроверить — S (конфиг) / M (замер): по сводке подключить MCP-сервер, сравнить с RAG и графом проекта на кросс-репо и call-path, замерить токены и вызовы; первый файл — `.vibe/mcp.json` или `.vibe-defaults/mcp.json` (не проверено)
+
+**Не про нас:**
+
+- Grok Build `/import-claude` (12-03): импорт плагинов Claude Code отложен владельцем по безопасности (`docs/roadmap.md:9037`, `:7806`), поздний приоритет
+- Облачные Gemini Live 1 / Duplex 1 (12-18): `voice/voiceDelegationLayer.md` — голосовой слой ориентир, не план; облако, русский не заявлен
+- Gemini Titanium (12-18): кибербез, не кодинг
+- chonk.cpp (12-20): CUDA-only, RTX 3090; наша машина — Apple Silicon/32GB, проверять только при наличии стенда
+- AMD Ryzen AI Max+ 495 и 1214 локально (12-20): 192GB unified, не наш класс железа
+
 ## DIGEST-1129. Сводки 25–29.11.2026 одним разбором (2026-11-29)
 
 Четыре сводки VibeDigests (`1f659bf`): `digests/2026-11-25.md`, `digests/2026-11-26.md`, `digests/2026-11-28.md`, `digests/2026-11-29.md`. Отдельного файла за 27.11 нет — материалы того дня вошли в сводку 28.11. Повторы `DIGEST-1124` сняты, закрытое не переписано; утверждения о вендорах (цены, даты вывода из эксплуатации, окна, лимиты) взяты из сводок и на ключах не проверены.

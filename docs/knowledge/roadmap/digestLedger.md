@@ -89,3 +89,25 @@
 | 26.11.2026 | `digests/2026-11-26.md` (VibeDigests, `1f659bf`) | `DIGEST-1129` | разобрана 29.11.2026; доверие провайдерам и прямые endpoint, Kimi, сверка ACP-диалектов, обоснование и наблюдаемый эффект в аудите |
 | 28.11.2026 | `digests/2026-11-28.md` (VibeDigests, `1f659bf`) | `DIGEST-1129` | разобрана 29.11.2026; **включает материалы 27.11** — отдельного файла за 27.11 нет; изолированный раннер, ACP `speed`, GigaChat4 708B (MIT), llama.cpp |
 | 29.11.2026 | `digests/2026-11-29.md` (VibeDigests, `1f659bf`) | `DIGEST-1129` | разобрана 29.11.2026; права MCP по инструменту и read-only `.vibe`, пресет `zcode`, подписка ≠ API-ключ, гигиена default/deprecated моделей |
+| 01.12.2026 | `digests/2026-12-01.md` (VibeDigests, main на 23.12.2026) | `DIGEST-1201` | разобрана 23.12.2026 одним разбором с 03–23.12; нового нет: Gemini Carbon уже сделан, Grok Build — мониторинг, Air в roadmap |
+| 03.12.2026 | `digests/2026-12-03.md` (VibeDigests, main на 23.12.2026) | `DIGEST-1201` | разобрана 23.12.2026; нового нет: Grok Build `/import-claude` не про нас, Junie уже учтён |
+| 04.12.2026 | `digests/2026-12-04.md` (VibeDigests, main на 23.12.2026) | `DIGEST-1201` | разобрана 23.12.2026; новые: MiniMax M4 и Amazon Ergo 1.0; Hermes v0.23.6 не про нас |
+| 05.12.2026 | `digests/2026-12-05.md` (VibeDigests, main на 23.12.2026) | `DIGEST-1201` | разобрана 23.12.2026; депрекация Gemini 4 Argon с 15.12, PQC-навык в общий сид |
+| 06.12.2026 | `digests/2026-12-06.md` (VibeDigests, main на 23.12.2026) | `DIGEST-1201` | разобрана 23.12.2026; новое: GLM-5.4 (API Z.ai, затем Bedrock) |
+| 07.12.2026 | `digests/2026-12-07.md` (VibeDigests, main на 23.12.2026) | `DIGEST-1201` | разобрана 23.12.2026; новое: Qwen4-35B-A3B локально; llama.cpp b13040 — уточнение к roadmap |
+| 08.12.2026 | `digests/2026-12-08.md` (VibeDigests, main на 23.12.2026) | `DIGEST-1201` | разобрана 23.12.2026; новые: Cohere Transcribe 2 / Nano, ACP `quota/status`; `auth/status` уже сделан |
+| 09.12.2026 | `digests/2026-12-09.md` (VibeDigests, main на 23.12.2026) | `DIGEST-1201` | разобрана 23.12.2026; Qwen4-35B-A3B подтверждён новым; проактивный агент между сессиями (Dots) |
+| 10.12.2026 | `digests/2026-12-10.md` (VibeDigests, main на 23.12.2026) | `DIGEST-1201` | разобрана 23.12.2026; новые: Gemini OAuth-агенты, ACP 1.24, MiniCPM5-15B-A2.5B, Hermes 1.0.0 |
+| 11.12.2026 | `digests/2026-12-11.md` (VibeDigests, main на 23.12.2026) | `DIGEST-1201` | разобрана 23.12.2026; Gemini Transcribe Live 1 частично сделан; argon→carbon и lyria отключены |
+| 12.12.2026 | `digests/2026-12-12.md` (VibeDigests, main на 23.12.2026) | `DIGEST-1201` | разобрана 23.12.2026; новые: GPT-6.3 Astra, Muse Ember 1.1, ACP `session/rewind`, Gemini cache write |
+| 13.12.2026 | `digests/2026-12-13.md` (VibeDigests, main на 23.12.2026) | `DIGEST-1201` | разобрана 23.12.2026; замеры Astra и разброс MiniMax M4 — обновить ориентиры совета |
+| 14.12.2026 | `digests/2026-12-14.md` (VibeDigests, main на 23.12.2026) | `DIGEST-1201` | разобрана 23.12.2026; миграция навыков и MCP при смене слоя; предсуммаризация перед компакцией |
+| 15.12.2026 | `digests/2026-12-15.md` (VibeDigests, main на 23.12.2026) | `DIGEST-1201` | разобрана 23.12.2026; DeepSeek V4.1-Flash-1214, вывод Gemini Argon из эксплуатации, конец бесплатного Muse Ember, Proof Finder |
+| 16.12.2026 | `digests/2026-12-16.md` (VibeDigests, main на 23.12.2026) | `DIGEST-1201` | разобрана 23.12.2026; таблица совета моделей: DeepSeek 1017/1214, класс дешёвого исполнителя |
+| 17.12.2026 | `digests/2026-12-17.md` (VibeDigests, main на 23.12.2026) | `DIGEST-1201` | разобрана 23.12.2026; MiniMax M4 safety, Gemini Decision 2 для хуков, Hermes: классы сбоя |
+| 18.12.2026 | `digests/2026-12-18.md` (VibeDigests, main на 23.12.2026) | `DIGEST-1201` | разобрана 23.12.2026; MiniMax-M4-Highspeed, Mistral 5 Flash/Nano; Gemini Live и Titanium не про нас |
+| 19.12.2026 | `digests/2026-12-19.md` (VibeDigests, main на 23.12.2026) | `DIGEST-1201` | разобрана 23.12.2026; DeepSeek 1214 в MiniMax M Plan, Gemini Helium GA, stand-in token |
+| 20.12.2026 | `digests/2026-12-20.md` (VibeDigests, main на 23.12.2026) | `DIGEST-1201` | разобрана 23.12.2026; Config Guard на agents.json, картинки из MCP, TLS-прокси, сводка хода |
+| 21.12.2026 | `digests/2026-12-21.md` (VibeDigests, main на 23.12.2026) | `DIGEST-1201` | разобрана 23.12.2026; дрейф цели, песочницы инструментов, дисциплина роя, Config Guard |
+| 22.12.2026 | `digests/2026-12-22.md` (VibeDigests, main на 23.12.2026) | `DIGEST-1201` | разобрана 23.12.2026; Opus 5.6 и Sonnet 5.6; стоп-условия роя — дельта к дисциплине |
+| 23.12.2026 | `digests/2026-12-23.md` (VibeDigests, main на 23.12.2026) | `DIGEST-1201` | разобрана 23.12.2026; Kimi K3.2 Flash, чистка GPT-5.6 Sol/Terra, ACP 1.26.1, Opus/Sonnet 5.6 |
