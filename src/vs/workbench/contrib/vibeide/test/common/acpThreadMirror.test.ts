@@ -113,6 +113,17 @@ suite('acpThreadMirror', () => {
 			role: 'acp_compaction', compactionId: 'cmp-2', status: 'failed', summary: '', error: 'модель недоступна',
 		});
 	});
+
+	test('откат сессии — строка с диффами «было → стало», отдельная от реплик', () => {
+		const log = new AcpSessionLog();
+		const diff = { path: '/app/a.ts', oldText: 'было', newText: 'стало' };
+		log.appendText('до', false);
+		log.applyRewind([diff]);
+		log.appendText('после', false);
+		const blocks = mirrorAcpEntries(log.snapshot.entries, 0);
+		assert.deepStrictEqual(blocks.map(block => [block.key, block.message.role]), [['m1', 'assistant'], ['rewind:rw2', 'acp_rewind'], ['m3', 'assistant']]);
+		assert.deepStrictEqual(blocks[1].message, { role: 'acp_rewind', diffs: [diff] });
+	});
 	test('курсор не уходит дальше первого незавершённого вызова: статусы параллельных команд доходят до чата', () => {
 		const log = new AcpSessionLog();
 		log.appendText('Запускаю', false);

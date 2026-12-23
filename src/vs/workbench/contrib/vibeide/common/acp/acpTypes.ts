@@ -5,8 +5,9 @@
 
 import { AcpMcpServer } from './acpMcpExport.js';
 import { Event } from '../../../../../base/common/event.js';
-import { AcpCompactionStatus, AcpContentBlock, AcpNoticeSeverity, AcpReconnectMode, AcpStopReason, AcpToolStatus, IAcpAuthMethod, IAcpCommand, IAcpConfigOption, IAcpDiff, IAcpInitialConfigOption, IAcpPromptCapabilities, IAcpPromptSuggestion } from './acpProtocol.js';
+import { AcpCompactionStatus, AcpContentBlock, AcpNoticeSeverity, AcpReconnectMode, AcpStopReason, AcpToolStatus, IAcpAuthMethod, IAcpAuthStatus, IAcpCommand, IAcpConfigOption, IAcpDiff, IAcpInitialConfigOption, IAcpPromptCapabilities, IAcpPromptSuggestion, IAcpQuotaStatus, IAcpTokenCounts } from './acpProtocol.js';
 import { AcpFileBefore } from './acpEditBaseline.js';
+import { IAcpTokenSpend } from './acpSessionLog.js';
 
 /**
  * Контракт хоста ACP: VibeIDE как клиент, внешний агент как процесс.
@@ -118,6 +119,12 @@ export type AcpEvent =
 	| { readonly kind: 'suggestions'; readonly sessionId: string; readonly suggestions: readonly IAcpPromptSuggestion[] }
 	/** Гость назвал дочернюю сессию: строка в ленте, история её самой идёт своим чередом */
 	| { readonly kind: 'subagent'; readonly sessionId: string; readonly childSessionId: string; readonly title?: string }
+	/** Расход токенов гостя (v1.26, неустойчиво): usage — за ход, cumulative — за сессию */
+	| { readonly kind: 'tokens'; readonly sessionId: string; readonly usage?: IAcpTokenCounts; readonly cumulative?: IAcpTokenCounts; readonly costUsd?: number; readonly costCurrency?: string }
+	/** Откат сессии (v1.26, v2): правки «было → стало» для строки треда */
+	| { readonly kind: 'rewind'; readonly sessionId: string; readonly diffs: readonly IAcpDiff[] }
+	/** Снимок остатка квот гостя (сводка 08.12.2026) */
+	| { readonly kind: 'quota'; readonly sessionId: string; readonly status: IAcpQuotaStatus }
 	/** Связь с агентом оборвалась. */
 	| { readonly kind: 'failed'; readonly sessionId?: string; readonly error: string };
 
@@ -130,6 +137,12 @@ export interface IAcpSession {
 	readonly commands?: readonly IAcpCommand[];
 	/** What the agent declared it accepts in a prompt: it decides whether a file goes as its text or as a link */
 	readonly promptCapabilities: IAcpPromptCapabilities;
+	/** Снимок входа на момент передачи сессии: воспроизведение не должно терять последнее состояние */
+	readonly authStatus?: IAcpAuthStatus;
+	/** Снимок квот гостя, если он его прислал до/во время передачи сессии */
+	readonly quota?: IAcpQuotaStatus;
+	/** Накопленный расход токенов гостя, если он успел прийти до передачи сессии */
+	readonly tokenSpend?: IAcpTokenSpend;
 }
 
 /** A session brought back after its agent process died, and how — which says what the agent remembers. */

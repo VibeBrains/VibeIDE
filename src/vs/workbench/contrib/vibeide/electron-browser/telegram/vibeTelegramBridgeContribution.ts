@@ -551,7 +551,9 @@ export class VibeTelegramBridgeContribution extends Disposable implements IWorkb
 						? `— ${entry.title}`
 						: entry.kind === 'acpCompaction'
 							? ''
-							: `▸ ${entry.title || 'действие'}`)
+							: entry.kind === 'acpRewind'
+								? '— Сессия откатана'
+								: `▸ ${entry.title || 'действие'}`)
 			.filter(Boolean)
 			.join('\n')
 			.trim();
@@ -579,7 +581,7 @@ export class VibeTelegramBridgeContribution extends Disposable implements IWorkb
 		if (text && text !== live.lastText && live.messageId !== undefined) {
 			await this._main.send({ chatId, editMessageId: live.messageId, text: markdownToTelegramHtml(text) });
 		}
-		await this._reply(chatId, formatAcpTurnEnd(session.lastStopReason, session.log.spend));
+		await this._reply(chatId, formatAcpTurnEnd(session.lastStopReason, session.log.spend, session.log.tokenSpend));
 	}
 
 	/**

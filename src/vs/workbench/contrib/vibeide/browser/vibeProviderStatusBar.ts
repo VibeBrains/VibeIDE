@@ -16,7 +16,8 @@ import { IConfigurationService } from '../../../../platform/configuration/common
 import { ChatLeader } from '../common/chatLeader.js';
 import { IChatThreadService } from './chatThreadService.js';
 import { currentChatLeader, onDidChangeChatLeader } from './chatLeaderWatcher.js';
-import { IVibeAcpSessionsService } from './acp/vibeAcpSessionsService.js';
+import { IVibeAcpSessionsService, IVibeAcpSessionView } from './acp/vibeAcpSessionsService.js';
+import { formatAcpQuotaPool, formatAcpQuotaStatus, formatAcpTokenSpend } from '../common/acp/acpCost.js';
 import { VIBE_ACP_SHOW_COMMAND_ID } from './acp/vibeAcpAgentsCommand.js';
 import { showTokenCostEntry } from '../common/tokenCostVisibility.js';
 
@@ -126,12 +127,13 @@ export class VibeProviderStatusBarContribution extends Disposable implements IWo
 		this._register(this._settingsService.onDidChangeState(() => this._refresh()));
 		// Другой тред или другой ведущий: здоровье модели чата в треде агента ничего не говорит
 		this._register(onDidChangeChatLeader(this._threads, this._settingsService, () => this._refresh()));
-		// Связь с агентом оборвалась или вернулась: сессии сообщают о каждом куске хода, а показ меняется редко
-		let link = this._agentLink();
+		// Связь с агентом оборвалась или вернулась, квоты и расход токенов изменились: сессии сообщают
+		// о каждом куске хода, а показ меняется редко
+		let signature = this._agentSignature();
 		this._register(this._sessions.onDidChange(() => {
-			const next = this._agentLink();
-			if (next !== link) {
-				link = next;
+			const next = this._agentSignature();
+			if (next !== signature) {
+				signature = next;
 				this._refresh();
 			}
 		}));
@@ -148,28 +150,46 @@ export class VibeProviderStatusBarContribution extends Disposable implements IWo
 		super.dispose();
 	}
 
-	/** Связь с агентом активного треда; у треда с моделью — `idle`, показ от неё не зависит */
-	private _agentLink(): AgentLink {
+	/** Сессия агента активного треда; у треда с моделью — нет */
+	private _agentSession(): IVibeAcpSessionView | undefined {
 		const { allThreads, currentThreadId } = this._threads.state;
 		const sessionId = allThreads[currentThreadId]?.acpAgent?.sessionId;
-		const view = sessionId ? this._sessions.sessions.find(session => session.sessionId === sessionId) : undefined;
+		return sessionId ? this._sessions.sessions.find(session => session.sessionId === sessionId) : undefined;
+	}
+
+	/** Связь с агентом активного треда; у треда с моделью — `idle`, показ от неё не зависит */
+	private _agentLink(): AgentLink {
+		const view = this._agentSession();
 		return !view ? 'idle' : view.disconnected ? 'disconnected' : 'connected';
+	}
+
+	/** Что именно показывать в строке состояния агента: связь, квоты и токены */
+	private _agentSignature(): string {
+		const view = this._agentSession();
+		const quota = view?.quota ? formatAcpQuotaStatus(view.quota) : '';
+		const tokens = view?.log.tokenSpend ? formatAcpTokenSpend(view.log.tokenSpend) : '';
+		return `${this._agentLink()}|${quota}|${tokens}`;
 	}
 
 	private _getAgentEntryProps(leader: Extract<ChatLeader, { kind: 'agent' }>): IStatusbarEntry {
 		const link = this._agentLink();
+		const view = this._agentSession();
 		const mark = link === 'connected' ? '✅' : link === 'disconnected' ? '⚠️' : '$(plug)';
 		const state = link === 'connected'
 			? localize('vibeProviderAgentConnected', 'на связи')
 			: link === 'disconnected'
 				? localize('vibeProviderAgentDisconnected', 'связь оборвалась, следующее сообщение поднимет агента заново')
 				: localize('vibeProviderAgentIdle', 'сессия ещё не начата');
+		const quota = view?.quota ? formatAcpQuotaStatus(view.quota) : '';
+		const tokens = view?.log.tokenSpend ? formatAcpTokenSpend(view.log.tokenSpend) : '';
+		const details = [state, quota ? `Квоты: ${quota}` : '', tokens ? `Токены: ${tokens}` : ''].filter(Boolean).join('. ');
+		const brief = view?.quota?.pools[0] ? ` · ${formatAcpQuotaPool(view.quota.pools[0])}` : '';
 		return {
 			name: localize('vibeProviderStatus', 'Статус провайдера VibeIDE'),
-			text: `${mark} ${leader.agentName}`,
-			tooltip: localize('vibeProviderStatusAgentTooltip', 'Внешний агент: {0} — {1}. Нажмите, чтобы открыть реестр агентов.', leader.agentName, state),
+			text: `${mark} ${leader.agentName}${brief}`,
+			tooltip: localize('vibeProviderStatusAgentTooltip', 'Внешний агент: {0} — {1}. Нажмите, чтобы открыть реестр агентов.', leader.agentName, details),
 			command: VIBE_ACP_SHOW_COMMAND_ID,
-			ariaLabel: localize('vibeProviderStatusAgentAria', 'Внешний агент: {0}, {1}', leader.agentName, state),
+			ariaLabel: localize('vibeProviderStatusAgentAria', 'Внешний агент: {0}, {1}', leader.agentName, details),
 		};
 	}
 

@@ -132,6 +132,15 @@ export function threadToMarkdown(messages: readonly ChatMessage[], opts: ThreadT
 				if (m.error) { out.push(`**Ошибка сжатия:** ${m.error}`, ''); }
 				break;
 			}
+			case 'acp_rewind': {
+				out.push('> ↩️ Сессия откатана', '');
+				for (const diff of m.diffs) {
+					out.push(`**${diff.path}**`, '');
+					if (diff.oldText) { out.push('Было:', '', ...fence(diff.oldText)); }
+					if (diff.newText) { out.push('Стало:', '', ...fence(diff.newText)); }
+				}
+				break;
+			}
 		}
 	}
 

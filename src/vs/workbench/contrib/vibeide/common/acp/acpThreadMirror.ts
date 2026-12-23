@@ -92,6 +92,16 @@ export function mirrorAcpEntries(entries: readonly AcpLogEntry[], from: number):
 					},
 				});
 				break;
+			case 'acpRewind':
+				blocks.push({
+					key: `rewind:${entry.id}`,
+					sources: [entry],
+					message: {
+						role: 'acp_rewind',
+						diffs: [...entry.diffs],
+					},
+				});
+				break;
 		}
 	}
 	return blocks;

@@ -36,6 +36,12 @@ export const ACP_AGENT_METHOD = {
 	cancel: 'session/cancel',
 	setConfigOption: 'session/set_config_option',
 	closeSession: 'session/close',
+	/** Неустойчиво в ACP v1 (сводка 08.12.2026): остаток квот агента до начала сессии */
+	quotaStatus: 'quota/status',
+	/** Только v2: в v1 у гостя не включаем — метод не вызывается (сводка 17.12.2026) */
+	rewindSession: 'session/rewind',
+	/** Неустойчиво в ACP v1 (сводка 10.12.2026): ветка сессии без курсора допустима (сводка 23.12.2026) */
+	forkSession: 'session/fork',
 } as const;
 
 /** Методы, которые агент вызывает у НАС. Реализовать их — и значит быть хостом. */
@@ -46,6 +52,8 @@ export const ACP_CLIENT_METHOD = {
 	sessionUpdate: 'session/update',
 	/** Полный снимок состояния входа: может прийти в любой момент после initialize */
 	authStatusUpdate: 'auth/status_update',
+	/** Снимок остатка квот гостя (сводка 08.12.2026): может прийти в любой момент после initialize */
+	quotaStatusUpdate: 'quota/status_update',
 	/** The agent withdraws a request it sent us; the answer to that request is `requestCancelled` */
 	cancelRequest: '$/cancel_request',
 } as const;
@@ -239,7 +247,8 @@ export function agentSupportsSystemPrompt(greeting: JsonValue | undefined): bool
  * Объявил ли агент поддержку `session/options` (`agentCapabilities.sessionCapabilities.options`).
  *
  * Тот же флаг разрешает и начальные значения настроек в запросе создания сессии: без него
- * `configOptions` в параметрах — поле, которого агент не ждёт
+ * `configOptions` в параметрах — поле, которого агент не ждёт. Стабилизировано в ACP v1.26.0
+ * (сводка 17.12.2026), путь capability тот же — сверено с текущими записями `.vibe/agents.json`
  */
 export function agentSupportsSessionOptions(greeting: JsonValue | undefined): boolean {
 	const options = asObject(objectAt(asObject(greeting)?.['agentCapabilities'], 'sessionCapabilities'))?.['options'];
@@ -364,6 +373,127 @@ export function authStatusOf(result: JsonValue | undefined): IAcpAuthStatus {
 		}
 	}
 	return { state, accounts };
+}
+
+/**
+ * Объявил ли агент поддержку `quota/status` (`agentCapabilities.quota.status`).
+ *
+ * Как и у auth/status, схема требует объект; `true` принимаем тоже, отсутствие и `null` — нет.
+ * Точная форма снимка в сводке 08.12.2026 не приведена, поэтому разбор ниже терпим к именам полей.
+ */
+export function agentSupportsQuotaStatus(greeting: JsonValue | undefined): boolean {
+	const status = asObject(asObject(asObject(greeting)?.['agentCapabilities'])?.['quota'])?.['status'];
+	return status === true || !!asObject(status);
+}
+
+/** Один пул квоты гостя: сколько осталось и сколько всего; URL — ссылка на условия/пополнение (сводка 12.12.2026) */
+export interface IAcpQuotaPool {
+	readonly label: string;
+	readonly remaining?: number;
+	readonly limit?: number;
+	readonly used?: number;
+	readonly unit?: string;
+	readonly resetsAt?: string;
+	readonly url?: string;
+}
+
+/** Снимок остатка квот из `quota/status` и `quota/status_update` */
+export interface IAcpQuotaStatus {
+	readonly pools: readonly IAcpQuotaPool[];
+}
+
+/**
+ * Снимок квот. Сводки называют «quota pools» и URL в них, но точных имён полей не дают;
+ * поэтому принимаем `pools` (и `quotas`/`quotaPools` как близкие формы), запись без метки и
+ * чисел пропускаем. Незнакомый кадр по-прежнему молча отбрасывается — `undefined` без пулов.
+ */
+export function quotaStatusOf(result: JsonValue | undefined): IAcpQuotaStatus | undefined {
+	const record = asObject(result);
+	if (!record) { return undefined; }
+	const raw = Array.isArray(record['pools']) ? record['pools'] : Array.isArray(record['quotas']) ? record['quotas'] : record['quotaPools'];
+	if (!Array.isArray(raw)) { return undefined; }
+	const pools: IAcpQuotaPool[] = [];
+	for (const entry of raw) {
+		const pool = asObject(entry);
+		if (!pool) { continue; }
+		const label = stringAt(pool, 'label') ?? stringAt(pool, 'name') ?? stringAt(pool, 'id');
+		const remaining = numberAt(pool, 'remaining');
+		const limit = numberAt(pool, 'limit') ?? numberAt(pool, 'total') ?? numberAt(pool, 'size');
+		const used = numberAt(pool, 'used');
+		if (!label || (remaining === undefined && limit === undefined && used === undefined)) { continue; }
+		const unit = stringAt(pool, 'unit');
+		const resetsAt = stringAt(pool, 'resetsAt') ?? stringAt(pool, 'resetAt');
+		const url = stringAt(pool, 'url');
+		pools.push({
+			label,
+			...(remaining === undefined ? {} : { remaining }),
+			...(limit === undefined ? {} : { limit }),
+			...(used === undefined ? {} : { used }),
+			...(unit ? { unit } : {}),
+			...(resetsAt ? { resetsAt } : {}),
+			...(url ? { url } : {}),
+		});
+	}
+	return pools.length > 0 ? { pools } : undefined;
+}
+
+/** Объявил ли агент `session/fork` (`agentCapabilities.sessionCapabilities.fork`); курсор необязателен */
+export function agentSupportsFork(greeting: JsonValue | undefined): boolean {
+	const fork = asObject(asObject(asObject(greeting)?.['agentCapabilities'])?.['sessionCapabilities'])?.['fork'];
+	return fork === true || !!asObject(fork);
+}
+
+/** Счётчики токенов гостя: имена полей — по сводкам 17.12 и 23.12.2026, точная схема недоступна */
+export interface IAcpTokenCounts {
+	readonly inputTokens?: number;
+	readonly outputTokens?: number;
+	readonly cacheReadTokens?: number;
+	readonly cacheWriteTokens?: number;
+	readonly totalTokens?: number;
+}
+
+/**
+ * Снимок `token_usage` (неустойчиво в ACP v1.26.0): последний ход и накопленное.
+ *
+ * `usage` — счётчики кадра, `cumulativeUsage` — накопленные за сессию; оба необязательны, но
+ * пустой снимок не показывается. `cumulativeUsage` числом принимаем как общий итог.
+ */
+export function tokenUsageOf(result: JsonValue | undefined): { readonly usage?: IAcpTokenCounts; readonly cumulative?: IAcpTokenCounts; readonly costUsd?: number; readonly costCurrency?: string } | undefined {
+	const record = asObject(result);
+	if (!record) { return undefined; }
+	const usage = tokenCountsOf(record['usage']) ?? (record['cumulativeUsage'] === undefined ? tokenCountsOf(record as JsonValue) : undefined);
+	const rawCumulative = record['cumulativeUsage'];
+	const cumulative = typeof rawCumulative === 'number' && Number.isFinite(rawCumulative)
+		? { totalTokens: rawCumulative }
+		: tokenCountsOf(rawCumulative);
+	if (!usage && !cumulative) { return undefined; }
+	const cost = objectAt(record, 'cost');
+	const costUsd = numberAt(cost, 'amount');
+	const costCurrency = stringAt(cost, 'currency');
+	return {
+		...(usage ? { usage } : {}),
+		...(cumulative ? { cumulative } : {}),
+		...(costUsd === undefined ? {} : { costUsd }),
+		...(costCurrency === undefined ? {} : { costCurrency }),
+	};
+}
+
+function tokenCountsOf(raw: JsonValue | undefined): IAcpTokenCounts | undefined {
+	const record = asObject(raw);
+	if (!record) { return undefined; }
+	const inputTokens = numberAt(record, 'inputTokens');
+	const outputTokens = numberAt(record, 'outputTokens');
+	const cacheReadTokens = numberAt(record, 'cacheReadTokens');
+	const cacheWriteTokens = numberAt(record, 'cacheWriteTokens');
+	const totalTokens = numberAt(record, 'totalTokens');
+	if (inputTokens === undefined && outputTokens === undefined && cacheReadTokens === undefined && cacheWriteTokens === undefined && totalTokens === undefined) { return undefined; }
+	return {
+		...(inputTokens === undefined ? {} : { inputTokens }),
+		...(outputTokens === undefined ? {} : { outputTokens }),
+		...(cacheReadTokens === undefined ? {} : { cacheReadTokens }),
+		...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }),
+		...(totalTokens === undefined ? {} : { totalTokens }),
+	};
 }
 
 /**
@@ -645,7 +775,11 @@ export type AcpUpdate =
 	/** Подсказки следующего промпта (v1.32): список заменяет прежний, пустой снимает его */
 	| { readonly kind: 'suggestions'; readonly suggestions: readonly IAcpPromptSuggestion[] }
 	/** Гость объявил дочернюю сессию (v1.31): в ленте это строка, а не молчание */
-	| { readonly kind: 'subagent'; readonly sessionId: string; readonly title?: string; readonly description?: string };
+	| { readonly kind: 'subagent'; readonly sessionId: string; readonly title?: string; readonly description?: string }
+	/** Расход токенов гостя (v1.26, неустойчиво): usage — за ход, cumulative — за сессию */
+	| { readonly kind: 'tokens'; readonly usage?: IAcpTokenCounts; readonly cumulative?: IAcpTokenCounts; readonly costUsd?: number; readonly costCurrency?: string }
+	/** Откат сессии (v1.26, v2): кадр несёт «было → стало», если агент его прислал */
+	| { readonly kind: 'rewind'; readonly diffs: readonly IAcpDiff[] };
 
 /**
  * Подсказка промпта: то, что человек, возможно, отправит следующим
@@ -840,6 +974,17 @@ export function parseSessionUpdate(params: JsonValue | undefined): AcpUpdate | u
 		return { kind: 'subagent', sessionId, ...(title === undefined ? {} : { title }), ...(description === undefined ? {} : { description }) };
 	}
 
+	if (kind === 'token_usage') {
+		const parsed = tokenUsageOf(update);
+		return parsed ? { kind: 'tokens', ...parsed } : undefined;
+	}
+
+	if (kind === 'session_rewound') {
+		// Курсор и id сессии — служебные для агента; показываем только правки «было → стало»
+		const diffs = [...diffsOf(update['content']), ...diffsListOf(update['diffs'])];
+		return { kind: 'rewind', diffs };
+	}
+
 	return undefined;
 }
 
@@ -1011,6 +1156,20 @@ function diffsOf(content: JsonValue | undefined): readonly IAcpDiff[] {
 		const path = stringAt(record, 'path');
 		if (!path) { continue; }
 		// Пустая строка — законное содержимое: так выглядит создание файла и удаление текста.
+		diffs.push({ path, oldText: textOrEmpty(record['oldText']), newText: textOrEmpty(record['newText']) });
+	}
+	return diffs;
+}
+
+/** Список правок из поля `diffs`: элемент без `type` тоже правка, если назван путь (сводка 23.12.2026) */
+function diffsListOf(raw: JsonValue | undefined): readonly IAcpDiff[] {
+	if (!Array.isArray(raw)) { return []; }
+	const diffs: IAcpDiff[] = [];
+	for (const entry of raw) {
+		const record = asObject(entry);
+		if (!record) { continue; }
+		const path = stringAt(record, 'path');
+		if (!path) { continue; }
 		diffs.push({ path, oldText: textOrEmpty(record['oldText']), newText: textOrEmpty(record['newText']) });
 	}
 	return diffs;

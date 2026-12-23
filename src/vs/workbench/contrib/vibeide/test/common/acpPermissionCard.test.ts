@@ -88,12 +88,12 @@ suite('acpPermissionCard', () => {
 		const plain = (text: string): string => text.replace(/ /g, ' ');
 		assert.deepStrictEqual(
 			[
-				plain(formatAcpTurnEnd('completed', { used: 30244, size: 1000000, costUsd: 0.1849 })),
+				plain(formatAcpTurnEnd('completed', { used: 30244, size: 1000000, costUsd: 0.1849 }, { cumulative: { inputTokens: 100000, outputTokens: 5000, totalTokens: 105000 }, costUsd: 1.25, costCurrency: 'USD' })),
 				plain(formatAcpTurnEnd('cancelled', undefined)),
 				plain(formatAcpTurnEnd(undefined, undefined)),
 			],
 			[
-				'✅ Готово.\n30 244 / 1 000 000 токенов · $0.1849',
+				'✅ Готово.\n30 244 / 1 000 000 токенов · $0.1849\nза сессию: вход 100 000, выход 5 000, всего 105 000 · $1.2500',
 				'⛔️ Ход прерван.',
 				'ход закончился',
 			]);

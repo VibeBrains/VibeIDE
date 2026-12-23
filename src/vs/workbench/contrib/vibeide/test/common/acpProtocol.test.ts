@@ -11,6 +11,8 @@ import {
 	agentCommandOf,
 	agentSupportsAuthStatus,
 	agentSupportsClose,
+	agentSupportsFork,
+	agentSupportsQuotaStatus,
 	agentSupportsSessionOptions,
 	agentSupportsSystemPrompt,
 	cancelledRequestIdOf,
@@ -31,7 +33,9 @@ import {
 	authStatusOf,
 	parseSessionUpdate,
 	promptCapabilitiesOf,
+	quotaStatusOf,
 	stopReasonOf,
+	tokenUsageOf,
 	toolCallFacts,
 	type JsonValue,
 } from '../../common/acp/acpProtocol.js';
@@ -540,6 +544,84 @@ suite('acpProtocol', () => {
 					{ label: 'Без флага' },
 				],
 			});
+		});
+	});
+
+	suite('квоты, токены, откат и ветка (сводки 08, 10, 12, 17 и 23.12.2026)', () => {
+		test('quota/status: возможность объявлена объектом или true; снимок пулов с URL и сбросом', () => {
+			const greeting = (quota: JsonValue): JsonValue => ({ agentCapabilities: { quota } });
+			assert.deepStrictEqual(
+				[
+					agentSupportsQuotaStatus(greeting({ status: {} })),
+					agentSupportsQuotaStatus(greeting({ status: true })),
+					agentSupportsQuotaStatus(greeting({ status: null })),
+					agentSupportsQuotaStatus(greeting({})),
+					agentSupportsQuotaStatus(undefined),
+				],
+				[true, true, false, false, false]);
+			const status = quotaStatusOf({
+				pools: [
+					{ label: 'Claude', remaining: 70, limit: 100, unit: 'запросов', resetsAt: '2026-12-24T00:00:00Z', url: 'https://example.com/plans' },
+					{ name: 'API', used: 30, total: 100 },
+					// Кривая запись пропускается, а не роняет снимок
+					{ label: 'Без чисел' },
+					{ remaining: 5 },
+					'строка',
+				],
+			});
+			assert.deepStrictEqual(status, {
+				pools: [
+					{ label: 'Claude', remaining: 70, limit: 100, unit: 'запросов', resetsAt: '2026-12-24T00:00:00Z', url: 'https://example.com/plans' },
+					{ label: 'API', used: 30, limit: 100 },
+				],
+			});
+			assert.deepStrictEqual([quotaStatusOf({ pools: [] }), quotaStatusOf({}), quotaStatusOf(undefined)], [undefined, undefined, undefined]);
+		});
+
+		test('token_usage: расход за ход и накопленный, деньги; пустой кадр и чужие поля отбрасываются', () => {
+			assert.deepStrictEqual(
+				parseSessionUpdate({
+					update: {
+						sessionUpdate: 'token_usage',
+						usage: { inputTokens: 1200, outputTokens: 300, cacheReadTokens: 50, totalTokens: 1550 },
+						cumulativeUsage: { inputTokens: 9000, outputTokens: 1200, totalTokens: 10200 },
+						cost: { amount: 0.42, currency: 'USD' },
+					},
+				}),
+				{
+					kind: 'tokens',
+					usage: { inputTokens: 1200, outputTokens: 300, cacheReadTokens: 50, totalTokens: 1550 },
+					cumulative: { inputTokens: 9000, outputTokens: 1200, totalTokens: 10200 },
+					costUsd: 0.42,
+					costCurrency: 'USD',
+				});
+			assert.deepStrictEqual(
+				tokenUsageOf({ cumulativeUsage: 42 }),
+				{ cumulative: { totalTokens: 42 } });
+			assert.deepStrictEqual(
+				[tokenUsageOf({}), tokenUsageOf({ usage: { inputTokens: 'много' } }), parseSessionUpdate({ update: { sessionUpdate: 'token_usage', usage: {} } })],
+				[undefined, undefined, undefined]);
+		});
+
+		test('session_rewound: правки из content и diffs; кадр без правок остаётся строкой отката', () => {
+			const diff = { path: 'src/a.ts', oldText: 'было', newText: 'стало' };
+			assert.deepStrictEqual(
+				parseSessionUpdate({ update: { sessionUpdate: 'session_rewound', content: [{ type: 'diff', path: 'src/a.ts', oldText: 'было', newText: 'стало' }] } }),
+				{ kind: 'rewind', diffs: [diff] });
+			assert.deepStrictEqual(
+				parseSessionUpdate({ update: { sessionUpdate: 'session_rewound', diffs: [{ path: 'src/b.ts', oldText: '', newText: 'новое' }] } }),
+				{ kind: 'rewind', diffs: [{ path: 'src/b.ts', oldText: '', newText: 'новое' }] });
+			assert.deepStrictEqual(
+				parseSessionUpdate({ update: { sessionUpdate: 'session_rewound' } }),
+				{ kind: 'rewind', diffs: [] });
+		});
+
+		test('session/fork: возможность из sessionCapabilities.fork; неизвестный кадр по-прежнему молчит', () => {
+			const greeting = (fork: JsonValue): JsonValue => ({ agentCapabilities: { sessionCapabilities: { fork } } });
+			assert.deepStrictEqual(
+				[agentSupportsFork(greeting({})), agentSupportsFork(greeting(true)), agentSupportsFork(greeting(null)), agentSupportsFork(undefined)],
+				[true, true, false, false]);
+			assert.strictEqual(parseSessionUpdate({ update: { sessionUpdate: 'session_forked' } }), undefined);
 		});
 	});
 

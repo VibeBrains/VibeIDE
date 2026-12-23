@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, ChevronRight, Info } from 'lucide-react';
-import { AcpCompactionMessage, AcpNoticeMessage, AcpToolMessage } from '../../../../common/chatThreadServiceTypes.js';
+import { AcpCompactionMessage, AcpNoticeMessage, AcpRewindMessage, AcpToolMessage } from '../../../../common/chatThreadServiceTypes.js';
 import { IAcpCommand, IAcpConfigChoice, IAcpConfigOption, IAcpDiff, isCompactionSettled } from '../../../../common/acp/acpProtocol.js';
 import { IAcpPermissionRequest } from '../../../../common/acp/acpTypes.js';
 import { ACP_PERMISSION_MODES, AcpDecisionReason, AcpGrant, AcpPermissionMode, DEFAULT_ACP_PERMISSION_MODE, describeAsking, describeGrant, permissionOptionLabel } from '../../../../common/acp/acpPermissionPolicy.js';
@@ -174,6 +174,37 @@ export const AcpCompactionLine = ({ message, isCheckpointGhost }: { message: Acp
 		{expanded && <div className='ml-5 mt-0.5 flex flex-col gap-1.5'>
 			{message.summary && <pre className='max-h-64 overflow-auto @@vibe-scroll whitespace-pre-wrap break-words rounded-md border border-vibe-border-4 bg-vibe-bg-1 px-2 py-1 font-mono text-xs text-vibe-fg-2'>{message.summary}</pre>}
 			{message.error && <div className={`text-xs ${message.status === 'failed' ? 'text-vibe-error' : 'text-vibe-fg-2'}`}>{message.error}</div>}
+		</div>}
+	</div>;
+};
+
+/**
+ * Откат сессии агентом (v1.26, v2): строка «Сессия откатана» с раскрываемым «было → стало»
+ * по образцу строк сжатия и уведомлений; раскрытие — кнопка с aria-expanded
+ */
+export const AcpRewindLine = ({ message, isCheckpointGhost }: { message: AcpRewindMessage; isCheckpointGhost: boolean }) => {
+	const [expanded, setExpanded] = useState(false);
+	const hasDiffs = message.diffs.length > 0;
+
+	if (!hasDiffs) {
+		return <div className={`px-1 py-0.5 text-xs ${isCheckpointGhost ? 'opacity-50' : ''}`} role='status'>
+			<span className='text-vibe-fg-3'>Сессия откатана</span>
+		</div>;
+	}
+
+	return <div className={isCheckpointGhost ? 'opacity-50' : ''}>
+		<button
+			type='button'
+			className='flex w-full items-center gap-1 px-1 py-0.5 text-left text-xs text-vibe-fg-3 transition-colors hover:text-vibe-fg-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-vibe-border-1'
+			aria-expanded={expanded}
+			onClick={() => setExpanded(value => !value)}
+		>
+			<ChevronRight className={`h-3.5 w-3.5 flex-shrink-0 transition-transform duration-100 ${expanded ? 'rotate-90' : ''}`} />
+			<span>Сессия откатана</span>
+			<span className='text-vibe-fg-4'>{expanded ? 'Свернуть' : `Правки (${message.diffs.length})`}</span>
+		</button>
+		{expanded && <div className='ml-5 mt-0.5 flex flex-col gap-1.5'>
+			{message.diffs.map((diff, index) => <AcpDiffBlock key={`${diff.path}:${index}`} diff={diff} />)}
 		</div>}
 	</div>;
 };

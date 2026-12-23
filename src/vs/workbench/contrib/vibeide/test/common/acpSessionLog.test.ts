@@ -205,4 +205,24 @@ suite('acpSessionLog', () => {
 		log.applyCompaction({ compactionId: 'cmp-1', status: 'completed', summary: 'Итог' });
 		assert.deepStrictEqual(log.snapshot.entries, [{ kind: 'acpCompaction', id: 'cmp-1', status: 'completed', summary: 'Итог' }]);
 	});
+
+	test('token_usage: последний кадр заменяет значения, отсутствующее поле не стирает накопленное', () => {
+		const log = new AcpSessionLog();
+		log.applyTokenUsage({ usage: { inputTokens: 100, outputTokens: 20 }, cumulative: { inputTokens: 500, outputTokens: 80, totalTokens: 580 }, costUsd: 0.1, costCurrency: 'USD' });
+		log.applyTokenUsage({ cumulative: { inputTokens: 700, outputTokens: 90, totalTokens: 790 } });
+		assert.deepStrictEqual(log.snapshot.tokenSpend, {
+			usage: { inputTokens: 100, outputTokens: 20 },
+			cumulative: { inputTokens: 700, outputTokens: 90, totalTokens: 790 },
+		});
+	});
+
+	test('откат сессии: отдельная запись с диффом, не склеивается с текстом', () => {
+		const log = new AcpSessionLog();
+		log.appendText('до', false);
+		log.applyRewind([diff]);
+		log.appendText('после', false);
+		assert.deepStrictEqual(log.snapshot.entries.map(entry => entry.kind), ['message', 'acpRewind', 'message']);
+		const rewind = log.snapshot.entries[1];
+		assert.deepStrictEqual(rewind.kind === 'acpRewind' ? rewind.diffs : [], [diff]);
+	});
 });

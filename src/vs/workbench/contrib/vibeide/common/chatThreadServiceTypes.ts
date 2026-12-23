@@ -213,6 +213,16 @@ export type AcpCompactionMessage = {
 	createdAt?: number;
 };
 
+/**
+ * Откат сессии внешним агентом (v1.26, v2): строка «Сессия откатана» с раскрываемым
+ * «было → стало», как у правок и сжатия контекста
+ */
+export type AcpRewindMessage = {
+	role: 'acp_rewind';
+	diffs: IAcpDiff[];
+	createdAt?: number;
+};
+
 // Image attachment type for chat messages
 export type ChatImageAttachment = {
 	id: string; // unique identifier for this image
@@ -387,7 +397,8 @@ export type ChatMessage =
 	| ScoutMessage
 	| AcpToolMessage
 	| AcpNoticeMessage
-	| AcpCompactionMessage;
+	| AcpCompactionMessage
+	| AcpRewindMessage;
 
 
 // one of the square items that indicates a selection in a chat bubble

@@ -27,14 +27,17 @@ import {
 	AcpStopReason,
 	AcpToolStatus,
 	IAcpAuthMethod,
+	IAcpAuthStatus,
 	IAcpCommand,
 	IAcpConfigOption,
 	IAcpPromptCapabilities,
+	IAcpQuotaStatus,
 	JSON_RPC_ERROR,
 	JsonValue,
 	agentSupportsClose,
 	agentSupportsSystemPrompt,
 	agentSupportsAuthStatus,
+	agentSupportsQuotaStatus,
 	authMethodsOf,
 	authStatusOf,
 	cancelledRequestIdOf,
@@ -51,6 +54,7 @@ import {
 	agentSupportsSessionOptions,
 	initialConfigOptionsOf,
 	parseSessionUpdate,
+	quotaStatusOf,
 	promptCapabilitiesOf,
 	promptParams,
 	reconnectModesOf,
@@ -63,6 +67,7 @@ import {
 	toolCallFacts,
 } from '../../common/acp/acpProtocol.js';
 import { AcpEvent, IAcpAgentLaunch, IAcpReconnection, IAcpSession, IVibeAcpMain } from '../../common/acp/acpTypes.js';
+import { IAcpTokenSpend } from '../../common/acp/acpSessionLog.js';
 import { ACP_EDIT_TOOL_KIND, AcpFileBefore, isInsideRoot } from '../../common/acp/acpEditBaseline.js';
 import { visibleDiffs } from '../../common/acp/acpPermissionCard.js';
 import { readFileBefore } from './acpFileBefore.js';
@@ -107,6 +112,10 @@ export function childEnv(extra: Readonly<Record<string, string>> | undefined, sh
 interface IPendingCall {
 	readonly resolve: (result: JsonValue) => void;
 	readonly reject: (error: Error) => void;
+	/** Метод вызова: по ответу `session/load` видно границу воспроизведения (сводка 23.12.2026) */
+	readonly method?: string;
+	/** Сессия, которую восстанавливает `session/load`: живые кадры после ответа адресуются ей */
+	readonly sessionId?: string;
 }
 
 interface IAgentProcess {
@@ -128,6 +137,12 @@ interface IAgentProcess {
 	authStatusSupported?: boolean;
 	/** The login state the agent last reported; `unknown` until it says otherwise */
 	authState?: AcpAuthState;
+	/** Полный снимок входа: последний кадр остаётся текущим состоянием и во время воспроизведения */
+	authStatus?: IAcpAuthStatus;
+	/** Последний снимок квот гостя: переживает воспроизведение и доезжает до окна при передаче сессии */
+	quota?: IAcpQuotaStatus;
+	/** Последний расход токенов гостя (v1.26): текущее состояние, а не история воспроизведения */
+	tokenSpend?: IAcpTokenSpend;
 	/** The login hint was already shown for the current state: a repeated notification must not repeat it */
 	authHintShown?: boolean;
 	/** What the agent declared it accepts in a prompt; known from the greeting on, before any session */
@@ -160,12 +175,15 @@ interface IAgentProcess {
 	readonly childSessions: Set<string>;
 }
 
-/** What the agent told about the session before it was handed over: its settings and its commands */
-function sessionStateOf(agent: IAgentProcess): Pick<IAcpSession, 'configOptions' | 'commands' | 'promptCapabilities'> {
+/** What the agent told about the session before it was handed over: its settings, commands and current snapshots */
+function sessionStateOf(agent: IAgentProcess): Pick<IAcpSession, 'configOptions' | 'commands' | 'promptCapabilities' | 'authStatus' | 'quota' | 'tokenSpend'> {
 	return {
 		promptCapabilities: agent.promptCapabilities,
 		...(agent.configOptions ? { configOptions: agent.configOptions } : {}),
 		...(agent.commands ? { commands: agent.commands } : {}),
+		...(agent.authStatus ? { authStatus: agent.authStatus } : {}),
+		...(agent.quota ? { quota: agent.quota } : {}),
+		...(agent.tokenSpend ? { tokenSpend: agent.tokenSpend } : {}),
 	};
 }
 
@@ -322,10 +340,19 @@ export class VibeAcpMainService extends Disposable implements IVibeAcpMain {
 		// Неответ на необязательный вопрос не повод не начинать: состояние остаётся неизвестным.
 		if (agent.authStatusSupported) {
 			try {
-				agent.authState = authStatusOf(await this._call(agent, ACP_AGENT_METHOD.authStatus, {})).state;
+				agent.authStatus = authStatusOf(await this._call(agent, ACP_AGENT_METHOD.authStatus, {}));
+				agent.authState = agent.authStatus.state;
 			} catch (err) {
 				agent.authState = 'unknown';
 				this._trace(`${launch.name}: auth/status не ответил (${err instanceof Error ? err.message : String(err)}) — состояние неизвестно`);
+			}
+		}
+		// Остаток квот спрашиваем до сессии (сводка 08.12.2026): неответ не мешает работе
+		if (agentSupportsQuotaStatus(greeting)) {
+			try {
+				agent.quota = quotaStatusOf(await this._call(agent, ACP_AGENT_METHOD.quotaStatus, {}));
+			} catch (err) {
+				this._trace(`${launch.name}: quota/status не ответил (${err instanceof Error ? err.message : String(err)}) — квоты неизвестны`);
 			}
 		}
 		// HTTP-серверы отсеиваются здесь, а не в окне: поддержку такого транспорта агент объявляет
@@ -515,12 +542,31 @@ export class VibeAcpMainService extends Disposable implements IVibeAcpMain {
 	private _onAuthStatus(agent: IAgentProcess, params: JsonValue | undefined): void {
 		const status = authStatusOf(params);
 		const changed = status.state !== agent.authState;
+		agent.authStatus = status;
 		agent.authState = status.state;
 		// Новое состояние снова делает подсказку уместной: вход мог понадобиться заново
 		if (changed) { agent.authHintShown = false; }
 		// Не вошедший агент будит только активные сессии; прочие переходы молчаливы
 		if (status.state === 'unauthenticated') {
 			this._hintAuthIfNeeded(agent);
+		}
+	}
+
+	/**
+	 * Снимок квот из `quota/status_update` (сводка 08.12.2026): последний кадр — текущее состояние.
+	 * Во время воспроизведения `session/load` он не показывается заново, но сохраняется для передачи
+	 * сессии (сводка 23.12.2026: для снимков входа и квот берётся актуальный, а не исторический)
+	 */
+	private _onQuotaStatus(agent: IAgentProcess, params: JsonValue | undefined): void {
+		const status = quotaStatusOf(params);
+		if (!status) {
+			this._trace(`${agent.launch.name}: quota/status_update без понятных пулов пропущен`);
+			return;
+		}
+		agent.quota = status;
+		const { sessionId } = agent;
+		if (sessionId && !agent.replaying) {
+			this._onEvent.fire({ kind: 'quota', sessionId, status });
 		}
 	}
 
@@ -537,6 +583,12 @@ export class VibeAcpMainService extends Disposable implements IVibeAcpMain {
 				if (message.error) {
 					pending.reject(new AcpCallError(message.error.message, message.error.code));
 				} else {
+					// Ответ на session/load — граница истории и живых кадров: идущий следом в том же
+					// куске stdout update уже живой и не должен потеряться (сводка 23.12.2026)
+					if (pending.method === ACP_AGENT_METHOD.loadSession) {
+						agent.replaying = false;
+						if (pending.sessionId) { agent.sessionId = pending.sessionId; }
+					}
 					pending.resolve(message.result ?? null);
 				}
 				continue;
@@ -551,6 +603,10 @@ export class VibeAcpMainService extends Disposable implements IVibeAcpMain {
 			}
 			if (isNotification(message) && message.method === ACP_CLIENT_METHOD.authStatusUpdate) {
 				this._onAuthStatus(agent, message.params);
+				continue;
+			}
+			if (isNotification(message) && message.method === ACP_CLIENT_METHOD.quotaStatusUpdate) {
+				this._onQuotaStatus(agent, message.params);
 				continue;
 			}
 			if (isNotification(message) && message.method === ACP_CLIENT_METHOD.cancelRequest) {
@@ -621,6 +677,32 @@ export class VibeAcpMainService extends Disposable implements IVibeAcpMain {
 			}
 			return;
 		}
+		// Расход токенов (v1.26) — тоже текущее состояние: последний кадр переживает воспроизведение
+		// и доезжает до окна снимком при передаче сессии, не дублируя историю
+		if (update.kind === 'tokens') {
+			const previous = agent.tokenSpend;
+			const usage = update.usage ?? previous?.usage;
+			const cumulative = update.cumulative ?? previous?.cumulative;
+			const costUsd = update.costUsd ?? previous?.costUsd;
+			const costCurrency = update.costCurrency ?? previous?.costCurrency;
+			agent.tokenSpend = {
+				...(usage ? { usage } : {}),
+				...(cumulative ? { cumulative } : {}),
+				...(costUsd === undefined ? {} : { costUsd }),
+				...(costCurrency === undefined ? {} : { costCurrency }),
+			};
+			if (sessionId && !agent.replaying) {
+				this._onEvent.fire({
+					kind: 'tokens',
+					sessionId,
+					...(update.usage === undefined ? {} : { usage: update.usage }),
+					...(update.cumulative === undefined ? {} : { cumulative: update.cumulative }),
+					...(update.costUsd === undefined ? {} : { costUsd: update.costUsd }),
+					...(update.costCurrency === undefined ? {} : { costCurrency: update.costCurrency }),
+				});
+			}
+			return;
+		}
 		if (!sessionId || agent.replaying) { return; }
 		switch (update.kind) {
 			case 'text':
@@ -671,6 +753,9 @@ export class VibeAcpMainService extends Disposable implements IVibeAcpMain {
 				return;
 			case 'subagent':
 				this._onChildSession(agent, sessionId, update.sessionId, update.title);
+				return;
+			case 'rewind':
+				this._onEvent.fire({ kind: 'rewind', sessionId, diffs: visibleDiffs(update.diffs) });
 				return;
 			default:
 				// Разбор знает больше кадров, чем окно умеет показать; молча терять их нельзя — в журнале остаётся след
@@ -817,8 +902,9 @@ export class VibeAcpMainService extends Disposable implements IVibeAcpMain {
 
 	private _call(agent: IAgentProcess, method: string, params: JsonValue): Promise<JsonValue> {
 		const id = agent.nextId++;
+		const rawSessionId = method === ACP_AGENT_METHOD.loadSession ? readString(params, 'sessionId') : undefined;
 		return new Promise<JsonValue>((resolve, reject) => {
-			agent.pending.set(id, { resolve, reject });
+			agent.pending.set(id, { resolve, reject, method, ...(rawSessionId ? { sessionId: rawSessionId } : {}) });
 			this._send(agent, requestFrame(id, method, params));
 		});
 	}

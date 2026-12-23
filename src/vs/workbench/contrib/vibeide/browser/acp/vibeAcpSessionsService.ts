@@ -24,7 +24,7 @@ import { IConfigurationService } from '../../../../../platform/configuration/com
 import { IDialogService } from '../../../../../platform/dialogs/common/dialogs.js';
 import { INotificationService } from '../../../../../platform/notification/common/notification.js';
 import { AcpEvent, IAcpAgentLaunch, IAcpPermissionRequest, IAcpReconnection, IAcpSession } from '../../common/acp/acpTypes.js';
-import { AcpReconnectMode, AcpStopReason, agentCommandOf, IAcpCommand, IAcpConfigOption, IAcpDiff, IAcpInitialConfigOption, IAcpPromptCapabilities, IAcpPromptSuggestion, isCompactionSettled } from '../../common/acp/acpProtocol.js';
+import { AcpReconnectMode, AcpStopReason, agentCommandOf, IAcpAuthStatus, IAcpCommand, IAcpConfigOption, IAcpDiff, IAcpInitialConfigOption, IAcpPromptCapabilities, IAcpPromptSuggestion, IAcpQuotaStatus, isCompactionSettled } from '../../common/acp/acpProtocol.js';
 import { ACP_EMBED_MAX_CHARS_DEFAULT, ACP_EMBED_MAX_CHARS_KEY, AcpContextItem, IAcpEditorState, buildAcpPromptBlocks } from '../../common/acp/acpPromptContext.js';
 import { AcpLogEntry, AcpSessionLog, IAcpSessionSnapshot } from '../../common/acp/acpSessionLog.js';
 import { buildAcpCompactionAudit, buildAcpNoticeAudit, buildAcpPermissionAudit, buildAcpPermissionExpansionAudit, buildAcpSessionAudit, buildAcpToolCallAudit, buildAcpTrustAudit, isPermissionModeExpansion } from '../../common/acp/acpAudit.js';
@@ -101,6 +101,10 @@ export interface IVibeAcpSessionView {
 	readonly turnOrigin?: string;
 	/** What the agent accepts in a prompt, as it declared in the greeting */
 	readonly promptCapabilities: IAcpPromptCapabilities;
+	/** Последний снимок квот гостя (v1: неустойчиво, сводка 08.12.2026) */
+	readonly quota?: IAcpQuotaStatus;
+	/** Последний снимок входа гостя: показывается вместе с квотами, когда он есть */
+	readonly authStatus?: IAcpAuthStatus;
 }
 
 /** A task for the agent: the person's words, and what of the editor goes along with them */
@@ -196,6 +200,10 @@ interface ISessionState {
 	readonly childSessions: Set<string>;
 	/** What the agent accepts in a prompt, as it declared in the greeting */
 	promptCapabilities: IAcpPromptCapabilities;
+	/** Последний снимок квот гостя; переживает переподключение, пока агент не пришлёт новый */
+	quota?: IAcpQuotaStatus;
+	/** Последний снимок входа гостя: актуальный, а не из воспроизведения */
+	authStatus?: IAcpAuthStatus;
 	turnStart: number;
 	turnOrigin?: string;
 	/** The entry of the editor's MCP server handed to this session; kept across a reconnection, withdrawn when the session ends */
@@ -267,6 +275,8 @@ export class VibeAcpSessionsService extends Disposable implements IVibeAcpSessio
 			turnStart: state.turnStart,
 			turnOrigin: state.turnOrigin,
 			promptCapabilities: state.promptCapabilities,
+			...(state.quota ? { quota: state.quota } : {}),
+			...(state.authStatus ? { authStatus: state.authStatus } : {}),
 		}));
 	}
 
@@ -337,12 +347,14 @@ export class VibeAcpSessionsService extends Disposable implements IVibeAcpSessio
 
 	/** A session the agent opened, taken into the list: the state the surfaces read, and the first lines of the journals */
 	private _adopt(agent: VibeAgentEntry, session: IAcpSession, ideMcp: IIdeMcpIssued | undefined, cwd: string): void {
+		const log = new AcpSessionLog();
+		if (session.tokenSpend) { log.applyTokenUsage(session.tokenSpend); }
 		this._sessions.set(session.sessionId, {
 			sessionId: session.sessionId,
 			agentId: agent.id,
 			agentName: session.agentName,
 			cwd,
-			log: new AcpSessionLog(),
+			log,
 			busy: false,
 			disconnected: false,
 			reconnecting: false,
@@ -353,6 +365,8 @@ export class VibeAcpSessionsService extends Disposable implements IVibeAcpSessio
 			suggestions: [],
 			childSessions: new Set(),
 			promptCapabilities: session.promptCapabilities,
+			...(session.quota ? { quota: session.quota } : {}),
+			...(session.authStatus ? { authStatus: session.authStatus } : {}),
 			turnStart: 0,
 			permissionMode: DEFAULT_ACP_PERMISSION_MODE,
 			grants: [],
@@ -606,6 +620,10 @@ export class VibeAcpSessionsService extends Disposable implements IVibeAcpSessio
 			current.configOptions = back.configOptions ?? [];
 			current.commands = back.commands ?? [];
 			current.promptCapabilities = back.promptCapabilities;
+			// Снимки входа и квот — актуальное состояние восстановленного процесса, а не история
+			if (back.authStatus) { current.authStatus = back.authStatus; }
+			if (back.quota) { current.quota = back.quota; }
+			if (back.tokenSpend) { current.log.applyTokenUsage(back.tokenSpend); }
 			// A fresh session has none of the old history, the style included
 			if (back.mode === 'new') {
 				current.brevitySent = undefined;
@@ -673,6 +691,32 @@ export class VibeAcpSessionsService extends Disposable implements IVibeAcpSessio
 				const state = this._sessions.get(event.sessionId);
 				state?.log.applySpend(event.used, event.size, event.costUsd, event.costCurrency);
 				if (state && event.origin) { state.turnOrigin = event.origin; }
+				this._onDidChange.fire();
+				return;
+			}
+			case 'tokens': {
+				const state = this._sessions.get(event.sessionId);
+				if (!state) { return; }
+				state.log.applyTokenUsage({
+					...(event.usage === undefined ? {} : { usage: event.usage }),
+					...(event.cumulative === undefined ? {} : { cumulative: event.cumulative }),
+					...(event.costUsd === undefined ? {} : { costUsd: event.costUsd }),
+					...(event.costCurrency === undefined ? {} : { costCurrency: event.costCurrency }),
+				});
+				this._onDidChange.fire();
+				return;
+			}
+			case 'rewind': {
+				const state = this._sessions.get(event.sessionId);
+				if (!state) { return; }
+				state.log.applyRewind(event.diffs);
+				this._onDidChange.fire();
+				return;
+			}
+			case 'quota': {
+				const state = this._sessions.get(event.sessionId);
+				if (!state) { return; }
+				state.quota = event.status;
 				this._onDidChange.fire();
 				return;
 			}

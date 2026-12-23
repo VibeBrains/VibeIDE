@@ -14,7 +14,7 @@
  * Слой чистый: ни React, ни IPC, ни агента — поэтому проверяется из `test/common/`.
  */
 
-import { AcpCompactionStatus, AcpNoticeSeverity, AcpToolStatus, IAcpDiff, isCompactionSettled, isToolOpen } from './acpProtocol.js';
+import { AcpCompactionStatus, AcpNoticeSeverity, AcpToolStatus, IAcpDiff, IAcpTokenCounts, isCompactionSettled, isToolOpen } from './acpProtocol.js';
 
 export type AcpLogEntry =
 	/** Реплика агента: склеенные куски текста. Размышление отделено от ответа признаком. */
@@ -35,7 +35,9 @@ export type AcpLogEntry =
 	 * Сущность «сжатие контекста» по compactionId: статус, сводка (накопленная чанками или присланная
 	 * целиком), ошибка неудачи. Кадры одного id дополняют запись на месте, а не плодят дубли
 	 */
-	| { readonly kind: 'acpCompaction'; readonly id: string; readonly status: AcpCompactionStatus; readonly summary: string; readonly error?: string };
+	| { readonly kind: 'acpCompaction'; readonly id: string; readonly status: AcpCompactionStatus; readonly summary: string; readonly error?: string }
+	/** Откат сессии агентом (v1.26, v2): строка «было → стало» без склейки с соседними репликами */
+	| { readonly kind: 'acpRewind'; readonly id: string; readonly diffs: readonly IAcpDiff[] };
 
 /**
  * Кадр вызова инструмента для карточки.
@@ -66,22 +68,32 @@ export interface IAcpSessionSpend {
 	readonly costCurrency?: string;
 }
 
+/** Расход токенов гостя по `token_usage`: за последний ход и накопленный за сессию */
+export interface IAcpTokenSpend {
+	readonly usage?: IAcpTokenCounts;
+	readonly cumulative?: IAcpTokenCounts;
+	readonly costUsd?: number;
+	readonly costCurrency?: string;
+}
+
 export interface IAcpSessionSnapshot {
 	readonly entries: readonly AcpLogEntry[];
 	readonly spend?: IAcpSessionSpend;
+	readonly tokenSpend?: IAcpTokenSpend;
 }
 
 export class AcpSessionLog {
 
 	private _entries: AcpLogEntry[] = [];
 	private _spend: IAcpSessionSpend | undefined;
+	private _tokenSpend: IAcpTokenSpend | undefined;
 	/** Порядковый номер реплики: идентификатор нужен списку, чтобы не перерисовывать всё подряд. */
 	private _nextMessageId = 1;
 	/** Set by `beginTurn`: the next text starts a new message even if the last entry is a message of the same kind */
 	private _turnSealed = false;
 
 	get snapshot(): IAcpSessionSnapshot {
-		return { entries: this._entries, spend: this._spend };
+		return { entries: this._entries, spend: this._spend, tokenSpend: this._tokenSpend };
 	}
 
 	/**
@@ -150,6 +162,26 @@ export class AcpSessionLog {
 			...(frame.summary === undefined ? {} : { summary: frame.summary }),
 			...(frame.error === undefined ? {} : { error: frame.error }),
 		}, ...this._entries.slice(index + 1)];
+	}
+
+	/** Откат сессии: отдельная строка, кадры не склеиваются */
+	applyRewind(diffs: readonly IAcpDiff[]): void {
+		this._entries = [...this._entries, { kind: 'acpRewind', id: `rw${this._nextMessageId++}`, diffs: [...diffs] }];
+	}
+
+	/** Расход токенов гостя: последнее значение заменяет прежнее, отсутствующее поле не стирает накопленное */
+	applyTokenUsage(frame: { readonly usage?: IAcpTokenCounts; readonly cumulative?: IAcpTokenCounts; readonly costUsd?: number; readonly costCurrency?: string }): void {
+		const usage = frame.usage ?? this._tokenSpend?.usage;
+		const cumulative = frame.cumulative ?? this._tokenSpend?.cumulative;
+		const costUsd = frame.costUsd ?? this._tokenSpend?.costUsd;
+		const costCurrency = frame.costCurrency ?? this._tokenSpend?.costCurrency;
+		if (!usage && !cumulative && costUsd === undefined && costCurrency === undefined) { return; }
+		this._tokenSpend = {
+			...(usage ? { usage } : {}),
+			...(cumulative ? { cumulative } : {}),
+			...(costUsd === undefined ? {} : { costUsd }),
+			...(costCurrency === undefined ? {} : { costCurrency }),
+		};
 	}
 
 	/** Кусок сводки сжатия: дописывается к сущности; первый увиденный id создаёт её в работе */

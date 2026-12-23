@@ -15,8 +15,8 @@
  */
 
 import { AcpStopReason, IAcpDiff } from './acpProtocol.js';
-import { formatAcpCost } from './acpCost.js';
-import { IAcpSessionSpend } from './acpSessionLog.js';
+import { formatAcpCost, formatAcpTokenSpend } from './acpCost.js';
+import { IAcpSessionSpend, IAcpTokenSpend } from './acpSessionLog.js';
 
 /** Сколько строк правки показывать в карточке: остальное — за компьютером. */
 export const ACP_CARD_DIFF_LINES = 6;
@@ -113,12 +113,19 @@ export function allowOptionOf(options: readonly { readonly optionId: string; rea
  * Расход показывается здесь, а не в ленте, по простой причине: с телефона его больше негде
  * увидеть, а «сколько это стоило» — первый вопрос после «сделал ли».
  */
-export function formatAcpTurnEnd(stopReason: AcpStopReason | undefined, spend: IAcpSessionSpend | undefined): string {
+export function formatAcpTurnEnd(stopReason: AcpStopReason | undefined, spend: IAcpSessionSpend | undefined, tokenSpend?: IAcpTokenSpend): string {
 	const ending = stopReason ? TURN_END_NAMES[stopReason] : 'ход закончился';
-	if (!spend) { return ending; }
-	const context = `${spend.used.toLocaleString('ru-RU')} / ${spend.size.toLocaleString('ru-RU')} токенов`;
-	// Единицу называет агент; переводить сумму по выдуманному курсу мы не вправе
-	return spend.costUsd === undefined ? `${ending}\n${context}` : `${ending}\n${context} · ${formatAcpCost(spend.costUsd, spend.costCurrency)}`;
+	const lines = [ending];
+	if (spend) {
+		const context = `${spend.used.toLocaleString('ru-RU')} / ${spend.size.toLocaleString('ru-RU')} токенов`;
+		// Единицу называет агент; переводить сумму по выдуманному курсу мы не вправе
+		lines.push(spend.costUsd === undefined ? context : `${context} · ${formatAcpCost(spend.costUsd, spend.costCurrency)}`);
+	}
+	if (tokenSpend) {
+		const tokens = formatAcpTokenSpend(tokenSpend);
+		if (tokens) { lines.push(tokens); }
+	}
+	return lines.join('\n');
 }
 
 const TURN_END_NAMES: Record<AcpStopReason, string> = {
