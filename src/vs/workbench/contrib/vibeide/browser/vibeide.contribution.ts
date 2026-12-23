@@ -843,3 +843,10 @@ import './vibeRoadmapAgentExecutor.js';
 
 // VibeIDE: Cloud locale sync — runtime adapter for decideLocaleSync + HTTP exchange (§ L517)
 import './vibeCloudLocaleSyncService.js';
+
+// VibeIDE: Слой `.vibe` — настройка текущего слоя и мастер переноса навыков и MCP между слоями
+import '../common/vibeLayerConfiguration.js';
+import './vibeLayerMigrationContribution.js';
+
+// VibeIDE: Окно наблюдения за агентами — отдельное окно со списком ролей и гостей ACP
+import './vibeAgentsWindowService.js';
