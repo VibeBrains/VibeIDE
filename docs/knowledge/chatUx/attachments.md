@@ -176,3 +176,14 @@ Paste файлов, vision-capability gate (двойной), скрытый dead
 **Суть:** в `common/mcpServiceTypes.ts` экспортированы `ResponseImageTypes` и `ImageData`, `ToolMessage` получил `images?: ChatImageAttachment[]`. `electron-main/mcpChannel.ts` разбирает ветку `returnValue.type === 'image'` (проверка `isError` и MIME, `callResult` сохранён). `common/mcpImageResult.ts` переводит base64 в `ChatImageAttachment` с размерами PNG, JPEG, GIF, WebP, SVG; bmp, tiff и ico дают `undefined` и остаются текстовым placeholder. `chatThreadService._runToolCall` кладёт картинку в success-сообщение, `mcpService.stringifyResult` — `[Изображение: ...]`. `GenericToolWrapper` (в `react/src` и `react/src2`) показывает `ImageMessageRenderer` (сетка и лайтбокс), сообщение открыто сразу. `mcpChannel` по-прежнему разбирает только `content[0]`, несколько картинок в результате типами не предусмотрены. Тесты: `test/common/mcpImageResult.test.ts`, `test/common/chatThreadSerialization.test.ts`.
 
 **Применение:** новые MIME для превью добавлять в `mcpImageResult.ts` и `ChatImageAttachment`; неподдержанные типы не ломают результат, а остаются текстом.
+
+## [архитектура] Word, Excel и PowerPoint читаются своим разбором — без сети и нейросети (24.12.2026)
+
+**Контекст:** офисный документ во вложении попадал в ведро архивов (это zip с сигнатурой `PK`) и читался как архив. Docling закрывает форматы, но тянет Python, скачивание моделей при первом запуске и удалённый режим MCP по умолчанию; Granite Docling v2 не имеет цифр точности на русском. Решение владельца: сначала свой разбор.
+
+**Суть:** `common/officeDocumentText.ts` — минимальный читатель zip (центральный каталог, STORE и DEFLATE через `DecompressionStream('deflate-raw')`), XML разбирается `DOMParser` с `application/xml`, там где его нет (node-тесты) — встроенный запасной разбор. docx — абзацы и таблицы в порядке документа; xlsx — листы в порядке `workbook.xml`, ячейки по адресу, общие и inline-строки, формула без значения показывается в скобках; pptx — слайды в порядке `presentation.xml`, заголовок первым. Выход — Markdown, таблицы Markdown. Шифрованные, zip64 и многотомные — честная ошибка; лимиты — обрезка с пометкой. Ведро `office` в `attachmentFileRouting.ts` стоит до проверки на архивы; архивы остальных типов не изменились.
+
+**Применение:**
+- Целиком пустые строки таблицы не выводятся: в Excel с объединёнными ячейками их сотни (на реальном файле 10 111 знаков стали 6 120, строк таблицы 329 → 117).
+- Проверка на настоящих файлах: документ 67 КБ — 19 мс, 37 тыс. знаков; таблицы и презентации читаются. В node работает запасной разбор XML, ветка `DOMParser` тестами не покрыта — проверяется на стенде.
+- Не покрывается: сканы и картинки внутри документов, формулы как объекты, примечания и комментарии, встроенные объекты. Для сканов — отдельный шаг с замером модели.
