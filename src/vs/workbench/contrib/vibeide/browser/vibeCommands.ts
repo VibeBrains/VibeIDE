@@ -45,6 +45,7 @@ import { ILanguageService } from '../../../../editor/common/languages/language.j
 import { IViewsService } from '../../../services/views/common/viewsService.js';
 import { IEditorService } from '../../../services/editor/common/editorService.js';
 import { formatAgentTurnTrace, getAgentTurnTrace } from '../common/agentTurnTrace.js';
+import { buildTurnSummary, formatTurnSummary } from '../common/agentTurnSummary.js';
 import { isCodeEditor } from '../../../../editor/browser/editorBrowser.js';
 import { ITextResourceEditorInput } from '../../../../platform/editor/common/editor.js';
 import { IChatThreadService } from './chatThreadService.js';
@@ -503,6 +504,61 @@ registerAction2(class extends Action2 {
 			return;
 		}
 		const text = formatAgentTurnTrace(threadId, getAgentTurnTrace());
+		await editorService.openEditor({ resource: undefined, contents: text, languageId: 'plaintext', options: { pinned: true } });
+	}
+});
+
+/**
+ * «Показать сводку хода» — короткий отчёт «что сделано / почему / что осталось» по журналу
+ * аудита текущего треда и диффу рабочей папки.
+ *
+ * Журнал хранит события, а не переписку: сводка честно называет причины и исходы из записей,
+ * а не пересказывает ответы модели. Журнал выключен — говорим об этом прямо, а не показываем
+ * пустой отчёт, который легко принять за «ничего не делали».
+ */
+registerAction2(class extends Action2 {
+	constructor() {
+		super({
+			id: 'vibeide.agent.showTurnSummary',
+			f1: true,
+			title: localize2('vibeide.agent.showTurnSummary.title', 'Показать сводку хода'),
+			category: VIBE_COMMAND_CATEGORY,
+		});
+	}
+
+	async run(accessor: ServicesAccessor): Promise<void> {
+		const chatThreadService = accessor.get(IChatThreadService);
+		const audit = accessor.get(IAuditLogService);
+		const notifications = accessor.get(INotificationService);
+		const editorService = accessor.get(IEditorService);
+		const workspace = accessor.get(IWorkspaceContextService);
+		const scm = accessor.get(IVibeideSCMService);
+
+		const threadId = chatThreadService.state.currentThreadId;
+		if (!threadId) {
+			notifications.notify({ severity: Severity.Info, message: localize('vibeide.turnSummary.noThread', 'Нет активного треда — сводку хода собирать не по чему.') });
+			return;
+		}
+		if (!audit.isEnabled()) {
+			notifications.notify({
+				severity: Severity.Info,
+				message: localize('vibeide.turnSummary.auditOff', 'Журнал аудита выключен — включите настройку `{0}`, иначе сводке не из чего собираться.', 'vibeide.audit.enable'),
+			});
+			return;
+		}
+
+		const events = await audit.queryRecent(500);
+		let diffStatText: string | undefined;
+		const folder = workspace.getWorkspace().folders[0];
+		if (folder) {
+			try {
+				diffStatText = await scm.gitStat(folder.uri.fsPath);
+			} catch {
+				// Не git-репозиторий или git недоступен: раздел диффа просто не показываем
+				diffStatText = undefined;
+			}
+		}
+		const text = formatTurnSummary(buildTurnSummary({ threadId, events, diffStatText }));
 		await editorService.openEditor({ resource: undefined, contents: text, languageId: 'plaintext', options: { pinned: true } });
 	}
 });

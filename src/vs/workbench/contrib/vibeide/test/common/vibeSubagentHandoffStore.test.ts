@@ -6,7 +6,7 @@
 
 import * as assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { buildResumeGoal, escalateResumeQuota, gcTickets, reconcileStaleResumed, SubagentHandoffTicket } from '../../common/vibeSubagentHandoffStore.js';
+import { buildResumeGoal, buildGoalPickupBlock, escalateResumeQuota, gcTickets, reconcileStaleResumed, GOAL_PICKUP_MAX_CHARS, SubagentHandoffTicket } from '../../common/vibeSubagentHandoffStore.js';
 
 function ticket(over: Partial<SubagentHandoffTicket>): SubagentHandoffTicket {
 	return {
@@ -63,6 +63,39 @@ suite('vibeSubagentHandoffStore — pure helpers', () => {
 				reconcileStaleResumed([ticket({ id: 'a', status: 'resumed' }), ticket({ id: 'b', status: 'open' })]).map(t => t.status),
 			],
 			[['fresh'], 50, ['open', 'open']],
+		);
+	});
+
+	test('buildGoalPickupBlock: незавершённые цели и частичный результат попадают в блок пере-подхвата', () => {
+		const block = buildGoalPickupBlock([
+			ticket({ id: 'a', role: 'backend-dev', taskText: 'добавить OAuth', partialSummary: 'создал routes', stopReason: 'max-steps' }),
+			ticket({ id: 'b', role: 'qa', taskText: '   ' }),
+		]);
+		assert.deepStrictEqual(
+			{
+				hasTag: block.startsWith('<goal_pickup>') && block.endsWith('</goal_pickup>'),
+				hasGoal: block.includes('добавить OAuth'),
+				hasPartial: block.includes('создал routes'),
+				hasStop: block.includes('max-steps'),
+				emptyTaskSkipped: !block.includes('Роль: qa'),
+				withinCap: block.length <= GOAL_PICKUP_MAX_CHARS,
+			},
+			{ hasTag: true, hasGoal: true, hasPartial: true, hasStop: true, emptyTaskSkipped: true, withinCap: true },
+		);
+	});
+
+	test('buildGoalPickupBlock: пустой список и куча целей — без блока-пустышки и в потолке', () => {
+		const many = Array.from({ length: 20 }, (_, i) => ticket({
+			id: `t${i}`, taskText: `большая задача номер ${i} ${'детали '.repeat(40)}`, partialSummary: 'часть сделана',
+		}));
+		const block = buildGoalPickupBlock(many);
+		assert.deepStrictEqual(
+			{
+				пусто: buildGoalPickupBlock([]),
+				влезло: block.length <= GOAL_PICKUP_MAX_CHARS,
+				обрезано: block.includes('…ещё'),
+			},
+			{ пусто: '', влезло: true, обрезано: true },
 		);
 	});
 });

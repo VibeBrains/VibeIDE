@@ -102,6 +102,16 @@ export interface IVibeContextGuardService {
 	getPreserveNote(): string | undefined;
 	setPreserveNote(text: string | undefined): void;
 
+	/**
+	 * Заранее подготовленное резюме шагов треда перед принудительным сжатием.
+	 *
+	 * Готовится до следующего запроса, пока история ещё цела: иначе компакция собирает сводку
+	 * по обрезанному хвосту и теряет цель. Забирается один раз — на том сжатии, для которого
+	 * приготовлено.
+	 */
+	setPreparedSummary(text: string | undefined): void;
+	consumePreparedSummary(): string | undefined;
+
 	/** Запросить сжатие на следующем запросе, даже если оценка истории влезает в бюджет */
 	requestForceCompact(): void;
 
@@ -152,6 +162,8 @@ class VibeContextGuardService extends Disposable implements IVibeContextGuardSer
 	private _summarizedMessages: number | undefined = undefined;
 	private _calibrationFactor: number | undefined = undefined;
 	private _preserveNote: string | undefined = undefined;
+	/** Заранее подготовленное резюме хода для ближайшего принудительного сжатия */
+	private _preparedSummary: string | undefined = undefined;
 	/** Флаг forceCompactNext: диалог на 90% просит сжать историю на следующем запросе */
 	private readonly _forceCompactNext = new ForceCompactFlag();
 	private _warningFired = false;
@@ -236,6 +248,16 @@ class VibeContextGuardService extends Disposable implements IVibeContextGuardSer
 		this._preserveNote = text;
 	}
 
+	setPreparedSummary(text: string | undefined): void {
+		this._preparedSummary = text;
+	}
+
+	consumePreparedSummary(): string | undefined {
+		const prepared = this._preparedSummary;
+		this._preparedSummary = undefined;
+		return prepared;
+	}
+
 	requestForceCompact(): void {
 		this._forceCompactNext.request();
 	}
@@ -251,6 +273,7 @@ class VibeContextGuardService extends Disposable implements IVibeContextGuardSer
 		this._summarizedMessages = undefined;
 		this._calibrationFactor = undefined;
 		this._preserveNote = undefined;
+		this._preparedSummary = undefined;
 		this._forceCompactNext.reset();
 		this._warningFired = false;
 		this._criticalFired = false;

@@ -10,8 +10,12 @@ import { IConfigurationService } from '../../../../platform/configuration/common
 import { IQuickInputService, IQuickPickItem } from '../../../../platform/quickinput/common/quickInput.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../common/contributions.js';
 import { IChatThreadService } from './chatThreadService.js';
+import type { ThreadType } from './chatThreadService.js';
 import { ContextLimitAction, ContextLimitEvent, IVibeContextGuardService } from './vibeContextGuardService.js';
 import { ContextLimitDialogGate, DEFAULT_PRESERVE_NOTE } from '../common/contextLimitDialog.js';
+import { buildPreCompactionSummary } from '../common/compactionAnchor.js';
+import type { CompactionThreadMessage } from '../common/compactionAnchor.js';
+import { buildGoalPickupBlock, IVibeSubagentHandoffStore } from '../common/vibeSubagentHandoffStore.js';
 
 const DIALOG_ENABLED_SETTING = 'vibeide.context.criticalDialog.enabled';
 const CRITICAL_THRESHOLD_SETTING = 'vibeide.context.criticalThresholdPercent';
@@ -37,6 +41,7 @@ export class VibeContextLimitDialogContribution extends Disposable implements IW
 	constructor(
 		@IVibeContextGuardService private readonly _contextGuard: IVibeContextGuardService,
 		@IChatThreadService private readonly _chatThreads: IChatThreadService,
+		@IVibeSubagentHandoffStore private readonly _handoffStore: IVibeSubagentHandoffStore,
 		@IQuickInputService private readonly _quickInput: IQuickInputService,
 		@IConfigurationService private readonly _configuration: IConfigurationService,
 	) {
@@ -122,8 +127,59 @@ export class VibeContextLimitDialogContribution extends Disposable implements IW
 		if (note === undefined) {
 			return;
 		}
+		this._prepareCompactionSummary();
 		this._contextGuard.setPreserveNote(note.trim() || undefined);
 		this._contextGuard.requestForceCompact();
+	}
+
+	/**
+	 * Приготовить резюме шагов треда заранее — пока история ещё цела.
+	 *
+	 * Компакция на следующем запросе свёртывает старую часть в `<chat_summary>`; если собирать
+	 * сводку только по обрезанному хвосту, цель и незавершённые роли теряются. Рядом с шагами
+	 * кладём пере-подхват целей из тикетов остановленных ролей этого треда.
+	 */
+	private _prepareCompactionSummary(): void {
+		const threadId = this._chatThreads.state.currentThreadId;
+		const thread = this._chatThreads.state.allThreads[threadId];
+		if (!thread) {
+			this._contextGuard.setPreparedSummary(undefined);
+			return;
+		}
+		const goalPickup = buildGoalPickupBlock(this._handoffStore.list().filter(ticket => ticket.parentThreadId === threadId));
+		const prepared = buildPreCompactionSummary(this._compactionMessages(thread.messages), goalPickup);
+		this._contextGuard.setPreparedSummary(prepared || undefined);
+	}
+
+	private _compactionMessages(messages: ThreadType['messages']): CompactionThreadMessage[] {
+		const result: CompactionThreadMessage[] = [];
+		for (const message of messages) {
+			switch (message.role) {
+				case 'user':
+					result.push({ role: 'user', text: message.content || message.displayContent || '', synthetic: message.isSyntheticNudge });
+					break;
+				case 'assistant':
+					if (!message.notice) {
+						result.push({ role: 'assistant', text: message.displayContent || '' });
+					}
+					break;
+				case 'tool':
+					result.push({ role: 'tool', label: message.name, text: message.content });
+					break;
+				case 'plan':
+					result.push({
+						role: 'plan',
+						text: [message.summary, ...message.steps.map(step => `${step.stepNumber}. ${step.description}${step.status ? ` [${step.status}]` : ''}`)].join('\n'),
+					});
+					break;
+				case 'review':
+					result.push({ role: 'review', text: message.summary });
+					break;
+				default:
+					break;
+			}
+		}
+		return result;
 	}
 }
 

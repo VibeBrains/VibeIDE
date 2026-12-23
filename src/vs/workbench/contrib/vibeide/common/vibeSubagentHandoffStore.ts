@@ -58,6 +58,10 @@ const TICKET_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const TICKET_CAP = 50;
 /** Resume budget escalation never exceeds this multiple of the base quota. */
 const RESUME_QUOTA_CAP_FACTOR = 4;
+/** Потолок блока пере-подхвата целей после сжатия: входит в общий бюджет сводки хода. */
+export const GOAL_PICKUP_MAX_CHARS = 900;
+/** Потолок одной цели в блоке пере-подхвата. */
+const GOAL_PICKUP_ENTRY_MAX_CHARS = 280;
 
 export const IVibeSubagentHandoffStore = createDecorator<IVibeSubagentHandoffStore>('vibeSubagentHandoffStore');
 
@@ -180,4 +184,53 @@ export function buildResumeGoal(taskText: string, role: string, partialSummary: 
 	const done = partialSummary.trim();
 	if (done) { goal += `\n\nУже сделано ранее (продолжи с этого места, НЕ начинай заново):\n${done}`; }
 	return goal;
+}
+
+function flattenEntry(text: string): string {
+	return text.replace(/\s+/g, ' ').trim();
+}
+
+function cutEntry(text: string, maxChars: number): string {
+	return text.length > maxChars ? `${text.slice(0, maxChars)}…` : text;
+}
+
+/**
+ * Блок пере-подхвата цели после сжатия истории.
+ *
+ * Тикеты хранят именно то, что сжимается и теряется: исходную задачу роли, контекст прошлых
+ * этапов и частичный результат. Сводка хода кладёт этот блок рядом с брифом, чтобы после
+ * компакции модель увидела незавершённые цели треда и продолжила с места остановки, а не
+ * начинала их заново. Тикетов нет — пустая строка: пустой блок только тратил бы бюджет.
+ */
+export function buildGoalPickupBlock(tickets: readonly SubagentHandoffTicket[]): string {
+	const entries: string[] = [];
+	for (const ticket of tickets) {
+		if (ticket.status !== 'open' && ticket.status !== 'resumed') { continue; }
+		if (!ticket.taskText.trim()) { continue; }
+		const goal = flattenEntry(buildResumeGoal(ticket.taskText, ticket.role, ticket.partialSummary, ticket.priorContext));
+		const stop = ticket.stopReason.trim();
+		const entry = `• ${cutEntry(goal, GOAL_PICKUP_ENTRY_MAX_CHARS)}${stop ? ` [остановка: ${cutEntry(flattenEntry(stop), 60)}]` : ''}`;
+		entries.push(entry);
+	}
+	if (entries.length === 0) { return ''; }
+
+	const opening = '<goal_pickup>\nНезавершённые цели треда — подхвати с места остановки, не начинай заново:\n';
+	const closing = '\n</goal_pickup>';
+	const bodyBudget = GOAL_PICKUP_MAX_CHARS - opening.length - closing.length;
+	const shown: string[] = [];
+	let used = 0;
+	for (let i = 0; i < entries.length; i++) {
+		const line = entries[i];
+		const need = line.length + (shown.length > 0 ? 1 : 0);
+		if (used + need > bodyBudget) {
+			const rest = entries.length - i;
+			const tail = `…ещё ${rest} целей`;
+			if (shown.length > 0 && used + 1 + tail.length <= bodyBudget) { shown.push(tail); }
+			break;
+		}
+		shown.push(line);
+		used += need;
+	}
+	if (shown.length === 0) { return ''; }
+	return `${opening}${shown.join('\n')}${closing}`;
 }

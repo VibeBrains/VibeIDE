@@ -5,7 +5,7 @@
 
 import * as assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { buildTaskSourceBlock, PRESERVE_NOTE_MAX_CHARS } from '../../common/compactionAnchor.js';
+import { buildTaskSourceBlock, buildPreCompactionSummary, PRESERVE_NOTE_MAX_CHARS, PRE_SUMMARY_MAX_CHARS } from '../../common/compactionAnchor.js';
 
 suite('compactionAnchor — опора задачи после сжатия', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -48,5 +48,53 @@ suite('compactionAnchor — опора задачи после сжатия', ()
 			влезло: block.includes('я'.repeat(PRESERVE_NOTE_MAX_CHARS)),
 			хвост: block.includes('заметка обрезана'),
 		}, { влезло: true, хвост: true });
+	});
+
+	test('предсуммаризация: цель первой, синтетические подсказки пропущены, шаги идут по порядку', () => {
+		const summary = buildPreCompactionSummary([
+			{ role: 'user', text: 'Починить вход в OAuth' },
+			{ role: 'user', text: '⚙️ Авто-продолжение', synthetic: true },
+			{ role: 'assistant', text: 'Нашёл причину: истёк токен' },
+			{ role: 'tool', label: 'edit_file', text: 'Правка src/auth.ts' },
+		]);
+		assert.deepStrictEqual(
+			summary.split('\n'),
+			[
+				'Заранее подготовленная сводка хода:',
+				'Цель: Починить вход в OAuth',
+				'Шаги хода:',
+				'• Ассистент: Нашёл причину: истёк токен',
+				'• Инструмент (edit_file): Правка src/auth.ts',
+			],
+		);
+	});
+
+	test('предсуммаризация: блок пере-подхвата идёт следом и всё влезает в потолок', () => {
+		const messages = [
+			{ role: 'user', text: 'Цель '.repeat(400) },
+			...Array.from({ length: 15 }, (_, i) => ({ role: 'assistant', text: `Шаг ${i}: ${'подробности '.repeat(60)}` })),
+		];
+		const extra = '<goal_pickup>\n• Роль backend-dev. Задача: доделать API\n</goal_pickup>';
+		const summary = buildPreCompactionSummary(messages, extra);
+		assert.deepStrictEqual(
+			{
+				hasGoal: summary.includes('Цель: Цель'),
+				hasPickup: summary.includes('<goal_pickup>'),
+				hasOmitted: summary.includes('опущено'),
+				withinCap: summary.length <= PRE_SUMMARY_MAX_CHARS,
+			},
+			{ hasGoal: true, hasPickup: true, hasOmitted: true, withinCap: true },
+		);
+	});
+
+	test('предсуммаризация: пустой ввод не рождает заголовок', () => {
+		assert.deepStrictEqual(
+			{
+				пусто: buildPreCompactionSummary([]),
+				толькоSynthetic: buildPreCompactionSummary([{ role: 'user', text: 'нудж', synthetic: true }]),
+				пустыеТексты: buildPreCompactionSummary([{ role: 'assistant', text: '   ' }]),
+			},
+			{ пусто: '', толькоSynthetic: '', пустыеТексты: '' },
+		);
 	});
 });

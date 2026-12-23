@@ -2465,7 +2465,13 @@ class ConvertToLLMMessageService extends Disposable implements IConvertToLLMMess
 
 		// Диалог на 90% не может сжать историю сам: он оставил флаг, забираем его ровно один раз
 		const forceCompact = ctxGuard?.consumeForceCompact() === true;
-		if (shouldBudgetFill({ forceCompact, beforeTokens, budget: calBudget, messageCount: llmMessages.length })) {
+		const fillsBudget = shouldBudgetFill({ forceCompact, beforeTokens, budget: calBudget, messageCount: llmMessages.length });
+		if (!fillsBudget && forceCompact) {
+			// Флаг забрали, а сворачивать нечего: заранее приготовленная сводка не должна достаться
+			// следующему, уже обычному сжатию.
+			ctxGuard?.setPreparedSummary(undefined);
+		}
+		if (fillsBudget) {
 			// Budget-FILL truncation: keep as MANY of the newest messages as fit within
 			// `budget` at full fidelity, and summarize ONLY the genuine overflow head.
 			//
@@ -2512,6 +2518,9 @@ class ConvertToLLMMessageService extends Disposable implements IConvertToLLMMess
 			);
 			const head = plan.summarizeIndices.map(i => llmMessages[i]);
 			const keep = plan.keepIndices.map(i => llmMessages[i]);
+			// Заранее приготовленная до принудительного сжатия сводка шагов треда: забираем ровно на
+			// том сжатии, для которого её собрали. Обычному сжатию она не достаётся.
+			const preparedSummary = forceCompact ? ctxGuard?.consumePreparedSummary() : undefined;
 
 			if (head.length > 0) {
 				const firstUser = llmMessages.find(m => m.role === 'user');
@@ -2530,13 +2539,16 @@ class ConvertToLLMMessageService extends Disposable implements IConvertToLLMMess
 
 				const headConcat = userSummary + (otherSummary ? '\n' + otherSummary : '');
 				const taskSourcePrefix = taskSourceBlock ? `${taskSourceBlock}\n\n` : '';
+				const preparedBody = preparedSummary?.trim();
 				// Textual fallback body (unchanged behavior). Byte-identical when the LLM path is off/uncached.
 				const textualBody = `${taskSourcePrefix}${pinnedOriginal}Prior conversation summarized (${head.length} older messages; ${keep.length} kept in full incl. pinned). Key points:\n${headConcat.slice(0, SUMMARY_BODY_MAX_CHARS)}${headConcat.length > SUMMARY_BODY_MAX_CHARS ? '…' : ''}`;
 
 				// LLM summary (opt-in). Cache-safe: reuse a byte-stable summary keyed by the head's content
 				// hash; on a miss use the textual body THIS turn and fill the cache in the background.
-				let summaryBody = textualBody;
-				if (this.configurationService.getValue<boolean>('vibeide.chat.historySummaryLLM') === true) {
+				// Заранее приготовленная сводка уже содержит шаги и цель — пересказывать head заново
+				// и ждать фоновую LLM-сводку поверх неё не нужно.
+				let summaryBody = preparedBody ? `${taskSourcePrefix}${pinnedOriginal}${preparedBody}` : textualBody;
+				if (!preparedBody && this.configurationService.getValue<boolean>('vibeide.chat.historySummaryLLM') === true) {
 					const headKey = String(hash(head.map(m => `${m.role}:${m.content}`).join('\u0000')));
 					const cachedLLM = this._historySummaryCache.get(headKey);
 					if (cachedLLM) {
