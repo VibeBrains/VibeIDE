@@ -109,6 +109,17 @@ export function subagentBudgetNote(state: Pick<SubagentLoopState, 'stepsDone' | 
 	return `[Бюджет VibeIDE на этот прогон: ${parts.join(', ')}. Роль будет остановлена, когда какой-то из лимитов исчерпается; частичный результат сохраняется.]${wrapUp}`;
 }
 
+/**
+ * Показывать ли роли заметку о бюджете в этом прогоне.
+ *
+ * В ручных режимах — всегда, как раньше. В автономном лимиты продлеваются сами, и счётчик, которому
+ * роль верит, заставил бы её сворачивать работу, которую никто не просил сокращать; исключение —
+ * заданный дедлайн: это настоящий предел, и роль должна видеть, сколько времени осталось.
+ */
+export function shouldAppendBudgetNote(autonomous: boolean, limits: Pick<SubagentLoopLimits, 'deadlineAtMs'>): boolean {
+	return !autonomous || limits.deadlineAtMs > 0;
+}
+
 /** Сколько знаков проблемы оставить в итоге: суть и что уже пробовали, без простыни */
 const PROBLEM_MAX_CHARS = 600;
 

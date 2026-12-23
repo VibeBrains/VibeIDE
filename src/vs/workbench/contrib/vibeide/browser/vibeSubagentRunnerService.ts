@@ -37,7 +37,7 @@ import { IVibeProblemReportsService } from './vibeProblemReportsService.js';
 import { commandEscapesScope, describeCommandEscape } from '../common/commandEscapesScope.js';
 import { commandPathsOutsideScope, describeOutsidePaths } from '../common/commandPathsOutsideScope.js';
 import { decideToolApproval, isAutonomousPermissionMode, toolCallFactsOf } from '../common/chatPermissionMode.js';
-import { decideStop, hopTokenCost, truncateSummary, summaryTail, RESULT_SUMMARY_MAX_CHARS, chatModeForAllowedTools, collectPathsFromRawParams, buildExploreReport, buildSubagentTaskMessage, reportedProblem, stopReasonToRussian, subagentBudgetNote, SUBAGENT_MAX_DENIED_ACTIONS, SubagentStopReason } from '../common/subagentLoopPolicy.js';
+import { decideStop, hopTokenCost, truncateSummary, summaryTail, RESULT_SUMMARY_MAX_CHARS, chatModeForAllowedTools, collectPathsFromRawParams, buildExploreReport, buildSubagentTaskMessage, reportedProblem, stopReasonToRussian, shouldAppendBudgetNote, subagentBudgetNote, SUBAGENT_MAX_DENIED_ACTIONS, SubagentStopReason } from '../common/subagentLoopPolicy.js';
 import { IConvertToLLMMessageService } from './convertToLLMMessageService.js';
 import { IToolsService } from './toolsService.js';
 import { IVibeAgentActivityLogService } from './vibeAgentActivityLogService.js';
@@ -552,10 +552,14 @@ class VibeSubagentRunnerService extends Disposable implements IVibeSubagentRunne
 				// Not charged here — this result is re-sent as input on the next hop and counted
 				// via that hop's prompt tokens (avoids double-counting with hopTokenCost).
 				// What the role may still spend, read from the limits this loop enforces. Not shown in an
-				// autonomous mode: there the limits extend by themselves, and a countdown the role trusts
-				// would make it wrap up work nobody asked it to cut. It rides the new tail message, so the
-				// cached prefix is not touched.
-				const budgetNote = autonomous ? undefined : subagentBudgetNote({ stepsDone, tokensUsedEst, nowMs: Date.now() }, limits);				// eslint-disable-next-line local/code-no-dangerous-type-assertions -- internal ToolMessage builder widened to the ChatMessage union; tool params are loosely typed
+				// autonomous mode unless the run has a deadline: there the limits extend by themselves, and
+				// a countdown the role trusts would make it wrap up work nobody asked it to cut; a deadline
+				// is a real limit, so the role should see it. It rides the new tail message, so the cached
+				// prefix is not touched.
+				const budgetNote = shouldAppendBudgetNote(autonomous, limits)
+					? subagentBudgetNote({ stepsDone, tokensUsedEst, nowMs: Date.now() }, limits)
+					: undefined;
+				// eslint-disable-next-line local/code-no-dangerous-type-assertions -- internal ToolMessage builder widened to the ChatMessage union; tool params are loosely typed
 				history.push({
 					role: 'tool', type: 'success', result: result as never,
 					name: toolName as ToolName, params: params as never,

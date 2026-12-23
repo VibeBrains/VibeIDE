@@ -6,7 +6,7 @@
 
 import * as assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { decideStop, estimateTokensFromChars, hopTokenCost, truncateSummary, summaryTail, RESULT_SUMMARY_MAX_CHARS, chatModeForAllowedTools, collectPathsFromRawParams, buildExploreReport, buildSubagentTaskMessage, reportedProblem, stopReasonToRussian, subagentBudgetNote } from '../../common/subagentLoopPolicy.js';
+import { decideStop, estimateTokensFromChars, hopTokenCost, truncateSummary, summaryTail, RESULT_SUMMARY_MAX_CHARS, chatModeForAllowedTools, collectPathsFromRawParams, buildExploreReport, buildSubagentTaskMessage, reportedProblem, stopReasonToRussian, subagentBudgetNote, shouldAppendBudgetNote } from '../../common/subagentLoopPolicy.js';
 
 const LIMITS = { maxSteps: 5, maxTokensEst: 1000, deadlineAtMs: 10_000, maxDeniedActions: 3 };
 const OK_STATE = { stepsDone: 1, tokensUsedEst: 100, deniedActions: 0, nowMs: 5000, cancelled: false };
@@ -121,6 +121,14 @@ suite('subagentLoopPolicy — headless tool-loop decisions (Phase 3b)', () => {
 				'[Бюджет VibeIDE на этот прогон: шаг 3 из 20, токенов ~30K из 100K (оценка), времени прошло ~1 мин. Роль будет остановлена, когда какой-то из лимитов исчерпается; частичный результат сохраняется.]',
 			],
 		);
+	});
+
+	test('shouldAppendBudgetNote: автономно без дедлайна — заметки нет', () => {
+		assert.strictEqual(shouldAppendBudgetNote(true, { deadlineAtMs: 0 }), false);
+	});
+
+	test('shouldAppendBudgetNote: автономно с дедлайном — заметка есть', () => {
+		assert.strictEqual(shouldAppendBudgetNote(true, { deadlineAtMs: 10_000 }), true);
 	});
 
 	test('hopTokenCost: real usage charges uncached input + output; excludes cache hits; falls back to char estimate', () => {
