@@ -5,7 +5,7 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { isProtectedAgentConfigPath } from '../../common/agentConfigWriteGuard.js';
+import { isProtectedAgentConfigPath, type AgentConfigWriteGuardOptions } from '../../common/agentConfigWriteGuard.js';
 
 /**
  * Инструменты агента не правят его собственную конфигурацию.
@@ -19,7 +19,7 @@ suite('agentConfigWriteGuard — защищённые пути конфигур�
 
 	const posix = { workspaceRoots: ['/work/proj'], home: '/Users/alice' };
 	const windows = { workspaceRoots: ['C:\\work\\proj'], home: 'C:\\Users\\alice' };
-	const protectedIn = (options: { workspaceRoots: readonly string[]; home: string | undefined }, path: string) =>
+	const protectedIn = (options: AgentConfigWriteGuardOptions, path: string) =>
 		isProtectedAgentConfigPath(path, options) !== undefined;
 
 	test('файлы и каталоги конфигурации в корне проекта защищены', () => {

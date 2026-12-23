@@ -79,7 +79,9 @@ const KILL_TIMEOUT_MS_BY_KIND: Record<SubagentKind, number> = {
  * Handoff:
  *   - explore       → 'task-only'   (the whole point is to NOT inherit)
  *   - planner       → 'summarised'  (needs context but compressed)
- *   - reviewer      → 'full'        (needs to see everything to review)
+ *   - reviewer      → 'task-only'   (fresh eyes: the task and the diff, never the author's reasoning —
+ *                                       a reviewer that inherits the author's context defends the author's
+ *                                       mistakes; the caller passes what to review in the task itself)
  *   - researcher    → 'task-only'   (independent research)
  *   - fixer         → 'summarised'  (focused on the bug context)
  *   - custom        → 'summarised'  (safe default)
@@ -110,6 +112,7 @@ export function decideSubagentIsolation(input: SubagentIsolationInput): Subagent
 
 	const parentHandoff: ParentContextHandoff = handoffForKind(input.kind);
 	if (parentHandoff === 'task-only') { reasonCodes.push('isolation-strict'); }
+	if (input.kind === 'reviewer') { reasonCodes.push('reviewer-fresh-context'); }
 
 	return {
 		backend,
@@ -126,7 +129,7 @@ function handoffForKind(kind: SubagentKind): ParentContextHandoff {
 		case 'researcher':
 			return 'task-only';
 		case 'reviewer':
-			return 'full';
+			return 'task-only';
 		case 'planner':
 		case 'fixer':
 		case 'custom':

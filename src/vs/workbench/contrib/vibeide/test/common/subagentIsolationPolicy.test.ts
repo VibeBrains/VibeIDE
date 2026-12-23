@@ -95,9 +95,12 @@ suite('Subagent isolation policy', () => {
 			assert.strictEqual(r.parentHandoff, 'task-only');
 		});
 
-		test('reviewer → full', () => {
+		test('reviewer → task-only: свежий взгляд, без контекста автора', () => {
+			// Ревьюер, получивший рассуждения автора, защищает ошибки автора; ему нужны задача и дифф
 			const r = decideSubagentIsolation(input({ kind: 'reviewer' }));
-			assert.strictEqual(r.parentHandoff, 'full');
+			assert.strictEqual(r.parentHandoff, 'task-only');
+			assert.ok(r.reasonCodes.includes('reviewer-fresh-context'));
+			assert.ok(r.reasonCodes.includes('isolation-strict'));
 		});
 
 		test('planner → summarised', () => {
@@ -137,9 +140,9 @@ suite('Subagent isolation policy', () => {
 		});
 
 		test('reasons-empty case has no brackets at end', () => {
-			// Pick a kind+input where no reason codes accumulate
-			const dec = decideSubagentIsolation(input({ kind: 'reviewer' }));
-			const line = describeIsolationDecision(dec, 'reviewer');
+			// Вид без строгой изоляции и с нормальным бюджетом родителя — причин не копится
+			const dec = decideSubagentIsolation(input({ kind: 'planner' }));
+			const line = describeIsolationDecision(dec, 'planner');
 			assert.ok(!line.endsWith(']'));
 		});
 	});
