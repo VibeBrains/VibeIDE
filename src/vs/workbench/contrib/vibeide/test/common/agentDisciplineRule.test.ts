@@ -31,7 +31,7 @@ suite('agent-discipline — стоп-условия агента и роя в с
 		const body = parsed.body;
 		assert.strictEqual(parseAlwaysApply(frontmatter), true);
 		assert.ok(frontmatter['description'], 'у правила нет description');
-		assert.match(String(frontmatter['vibeVersion']), /^\d+\.\d+\.\d+$/, 'vibeVersion должен быть semver в кавычках');
+		assert.match(String(frontmatter['vibeversion']), /^\d+\.\d+\.\d+$/, 'vibeVersion должен быть semver в кавычках');
 		const required = [
 			'Стоп-условия роя',
 			'Опасное или необратимое действие',

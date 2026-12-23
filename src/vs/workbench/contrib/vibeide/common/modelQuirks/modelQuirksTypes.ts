@@ -349,6 +349,8 @@ export function validateCatalog(raw: unknown): ModelQuirksCatalog {
 			...readBool(rr, 'adaptiveThinking'),
 			...readBool(rr, 'roundtripThoughtSignature'),
 			...readString(rr, 'note'),
+			...readString(rr, 'source'),
+			...readString(rr, 'observedAt'),
 		};
 		rules.push(rule);
 	}

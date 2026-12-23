@@ -160,7 +160,8 @@ suite('VibeideSCMService — снимок рабочей папки и отка�
 		const first = await scm.createWorkspaceSnapshot(root, { turnIndex: 0 });
 		assert.ok(first);
 		const same = await scm.createWorkspaceSnapshot(root, { turnIndex: 1 }, first);
-		await put('src/a.ts', 'export const a = 3;\n');
+		// Change the size on purpose: git treats the same size within the same mtime second as unchanged by the index cache
+		await put('src/a.ts', 'export const a = "3";\n');
 		const next = await scm.createWorkspaceSnapshot(root, { turnIndex: 2 }, first);
 		assert.deepStrictEqual([same, next !== first && !!next], [first, true]);
 	});

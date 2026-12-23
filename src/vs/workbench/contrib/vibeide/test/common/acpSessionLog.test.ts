@@ -213,6 +213,8 @@ suite('acpSessionLog', () => {
 		assert.deepStrictEqual(log.snapshot.tokenSpend, {
 			usage: { inputTokens: 100, outputTokens: 20 },
 			cumulative: { inputTokens: 700, outputTokens: 90, totalTokens: 790 },
+			costUsd: 0.1,
+			costCurrency: 'USD',
 		});
 	});
 

@@ -55,7 +55,7 @@ suite('VibeSubagentService — stopping a run under way', () => {
 			{} as IFileService,
 			{} as IWorkspaceContextService,
 			{} as IVibeGitWorktreeService,
-			new VibeOrchestrationSandboxService(new NullLogService(), { getWorkspace: () => ({ folders: [] }) } as unknown as IWorkspaceContextService),
+			store.add(new VibeOrchestrationSandboxService(new NullLogService(), { getWorkspace: () => ({ folders: [] }) } as unknown as IWorkspaceContextService)),
 		));
 		const id = await service.spawn({ parentThreadId: 't', type: 'code-reviewer', goal: 'проверь' });
 		const waiting = service.awaitResult(id);
