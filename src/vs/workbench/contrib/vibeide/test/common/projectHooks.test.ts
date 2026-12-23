@@ -9,7 +9,7 @@ import { hooksFor, parseHookConfig, VIBE_HOOK_DEFAULT_TIMEOUT_MS, VIBE_HOOK_MAX_
 import { decideHooks, verdictOf, VIBE_HOOK_REFUSE_EXIT_CODE } from '../../common/hooks/hookOutcome.js';
 
 const hook = (over: Partial<VibeHook> = {}): VibeHook => ({
-	event: 'preToolUse', command: 'echo hi', tools: [], timeoutMs: 1000, label: undefined, onFailure: 'continue', ...over,
+	event: 'preToolUse', kind: 'command', command: 'echo hi', tools: [], timeoutMs: 1000, label: undefined, onFailure: 'continue', ...over,
 });
 
 const run = (over: { exitCode?: number | undefined; stdout?: string; stderr?: string; timedOut?: boolean; hook?: VibeHook } = {}) => ({

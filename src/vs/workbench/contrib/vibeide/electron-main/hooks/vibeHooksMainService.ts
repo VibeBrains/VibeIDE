@@ -8,6 +8,7 @@ import { Disposable } from '../../../../../base/common/lifecycle.js';
 import { isWindows } from '../../../../../base/common/platform.js';
 import { vibeLog } from '../../common/vibeLog.js';
 import { IVibeHooksMain, VibeHookProcessResult, VibeHookRunRequest } from '../../common/hooks/vibeHookTypes.js';
+import { askGeminiDecision, VibeDecisionOutcome, VibeGeminiDecisionRequest } from '../../common/hooks/geminiDecision.js';
 
 /**
  * Runs project hooks as real processes.
@@ -18,6 +19,21 @@ import { IVibeHooksMain, VibeHookProcessResult, VibeHookRunRequest } from '../..
  * the payload on stdin and the exit code.
  */
 export class VibeHooksMainService extends Disposable implements IVibeHooksMain {
+
+	async runDecision(request: VibeGeminiDecisionRequest): Promise<VibeDecisionOutcome> {
+		const startedAt = Date.now();
+		const target = request.target;
+		// The OS-environment key never reaches the window: the renderer sends only the variable name.
+		const envKey = target.apiKeyEnv ? process.env[target.apiKeyEnv] : undefined;
+		const apiKey = target.apiKey?.trim() || envKey?.trim() || undefined;
+		const outcome = await askGeminiDecision({ ...target, apiKey }, request.question, request.timeoutMs);
+		if (outcome.kind === 'answered') {
+			vibeLog.info('Hooks', `Хук-вопрос: модель ответила «${outcome.answer}» за ${Date.now() - startedAt}мс`);
+		} else {
+			vibeLog.warn('Hooks', `Хук-вопрос недоступен (${outcome.reason}${outcome.detail ? `: ${outcome.detail}` : ''}) за ${Date.now() - startedAt}мс`);
+		}
+		return outcome;
+	}
 
 	async runHook(request: VibeHookRunRequest): Promise<VibeHookProcessResult> {
 		const startedAt = Date.now();

@@ -328,6 +328,12 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 			scope: ConfigurationScope.RESOURCE,
 			markdownDescription: localize('vibeide.hooks.enabled', 'Разрешить проекту выполнять **хуки** из файла `.vibe/hooks.json` вокруг работы агента: перед вызовом инструмента, после него и в конце хода.\n\nХук — обычная команда проекта (линтер, тесты, свой скрипт). Код выхода `2` останавливает действие и передаёт агенту причину; `0` — разрешает, а всё напечатанное уходит агенту заметкой; любой другой код считается **поломкой самого хука** и работу не блокирует.\n\nВыключено по умолчанию: клонирование чужого репозитория не должно означать выполнение его кода. Дополнительно требуется доверие к папке (Workspace Trust). Формат файла — `docs/manuals/hooksSpec.md`.'),
 		},
+		'vibeide.hooks.geminiDecision.enabled': {
+			type: 'boolean',
+			default: false,
+			scope: ConfigurationScope.RESOURCE,
+			markdownDescription: localize('vibeide.hooks.geminiDecision.enabled', 'Разрешить хукам вида `gemini-decision` спрашивать модель «опасно? да/нет» через Decisions API провайдера с протоколом `gemini`.\n\nМодель-классификатор (`gemini-decision-2`, Gemini Decision 2 на Decisions API v1beta; по сводке 17.12.2026) отвечает одним словом «да» или «нет»: «да» — отказ, «нет» — разрешено. Если модель недоступна, адрес Decisions API не задан или ответ не разобран, хук **не блокирует** работу — как будто его нет.\n\nВыключено по умолчанию: вопрос уходит во внешний сервис. Адрес запроса и модель провайдер объявляет полем `decisions` (`url` и `model`); без `url` хук считается недоступным.'),
+		},
 		'vibeide.providers.priceChangeWarningDays': {
 			type: 'number',
 			default: 14,

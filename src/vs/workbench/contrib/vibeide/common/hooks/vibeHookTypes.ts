@@ -7,6 +7,7 @@ import { createDecorator } from '../../../../../platform/instantiation/common/in
 import type { GuestFailureClass } from '../llmErrorRetry.js';
 import { VibeHookEvent, VibeHookConfig } from './hookConfig.js';
 import { VibeHookDecision } from './hookOutcome.js';
+import type { VibeDecisionOutcome, VibeGeminiDecisionRequest } from './geminiDecision.js';
 import { ToolTrailView } from './toolCallTrail.js';
 
 export const VIBE_HOOKS_CHANNEL = 'vibeide-channel-hooks';
@@ -15,6 +16,7 @@ export const VIBE_HOOKS_CHANNEL = 'vibeide-channel-hooks';
 export const VibeHooksConfigKeys = {
 	section: 'vibeide.hooks',
 	enabled: 'vibeide.hooks.enabled',
+	geminiDecisionEnabled: 'vibeide.hooks.geminiDecision.enabled',
 	trailLength: 'vibeide.hooks.trailLength',
 	trailMinutes: 'vibeide.hooks.trailMinutes',
 	sequenceWindowSeconds: 'vibeide.hooks.sequenceWindowSeconds',
@@ -83,6 +85,8 @@ export interface VibeHookProcessResult {
 /** Main-process side: spawning is not available in a window. */
 export interface IVibeHooksMain {
 	runHook(request: VibeHookRunRequest): Promise<VibeHookProcessResult>;
+	/** Asks a `protocol: "gemini"` provider's Decisions API one yes/no question with a timeout. */
+	runDecision(request: VibeGeminiDecisionRequest): Promise<VibeDecisionOutcome>;
 }
 
 export const IVibeHooksService = createDecorator<IVibeHooksService>('vibeHooksService');

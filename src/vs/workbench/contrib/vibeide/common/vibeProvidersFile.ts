@@ -265,6 +265,19 @@ export interface VibeProviderQuota {
 }
 
 /**
+ * Бинарный классификатор «да/нет» провайдера (Gemini Decisions API) для хуков вида `gemini-decision`.
+ *
+ * `url` — полный адрес запроса Decisions API; если в нём есть `{model}`, он заменяется на `model`
+ * (модель `gemini-decision-2` выпущена 15.12.2026, по сводке 17.12.2026). Точный путь и тело запроса
+ * в сводке не названы, поэтому адрес не выдуман: пока `url` не задан в одном из слоёв провайдеров,
+ * хук считается недоступным и не блокирует. Цены модели вендор не раскрыл (по сводке 17.12.2026).
+ */
+export interface VibeProviderDecisions {
+	readonly url?: string;
+	readonly model?: string;
+}
+
+/**
  * Параметр провайдера: значение, которое человек вводит в карточке, а файл подставляет в адрес и заголовки.
  * Так Vertex получает регион и проект, Azure — имя ресурса, шлюз Bedrock — свой адрес: без параметров эти значения
  * пришлось бы вписывать в файл руками, а засеянный файл набора общий для всех проектов и своих значений нести не может.
@@ -338,6 +351,11 @@ export interface VibeProviderEntry {
 	 * contract with VibeIDEA: `{ url: https://…, format: minimax-token-plan | zai-monitor }`.
 	 */
 	readonly quota?: VibeProviderQuota;
+	/**
+	 * Бинарный классификатор «да/нет» для хуков `gemini-decision` — см. `VibeProviderDecisions`.
+	 * Контракт общего набора: провайдер с протоколом `gemini` объявляет адрес Decisions API и модель.
+	 */
+	readonly decisions?: VibeProviderDecisions;
 
 	readonly models?: VibeProviderModelsSpec;
 }

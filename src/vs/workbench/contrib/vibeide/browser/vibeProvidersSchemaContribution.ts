@@ -167,6 +167,14 @@ const providerSchema: IJSONSchema = {
 				format: { enum: ['minimax-token-plan', 'zai-monitor'], description: 'Как читать ответ: MiniMax Token Plan или Z.ai GLM Coding Plan.' },
 			},
 		},
+		decisions: {
+			type: 'object', additionalProperties: false,
+			description: 'Бинарный классификатор «да/нет» (Gemini Decisions API) для хуков вида `gemini-decision`. Без `url` хук считается недоступным и не блокирует.',
+			properties: {
+				url: { type: 'string', pattern: '^https://', description: 'Адрес запроса Decisions API, только https. Если в адресе есть `{model}`, он заменяется на модель.' },
+				model: { type: 'string', description: 'Модель-классификатор, например `gemini-decision-2`.' },
+			},
+		},
 		models: {
 			type: 'object', additionalProperties: false,
 			properties: {

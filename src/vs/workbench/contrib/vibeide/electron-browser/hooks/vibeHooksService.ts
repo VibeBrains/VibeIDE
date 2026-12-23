@@ -17,9 +17,11 @@ import { InstantiationType, registerSingleton } from '../../../../../platform/in
 import { localize } from '../../../../../nls.js';
 import { vibeLog } from '../../common/vibeLog.js';
 import type { GuestFailureClass } from '../../common/llmErrorRetry.js';
-import { hooksFor, parseHookConfig, VibeHookConfig, VibeHookEvent } from '../../common/hooks/hookConfig.js';
-import { decideHooks, VibeHookDecision, verdictOf } from '../../common/hooks/hookOutcome.js';
+import { hooksFor, parseHookConfig, VibeHook, VibeHookConfig, VibeHookEvent } from '../../common/hooks/hookConfig.js';
+import { decideHooks, decisionVerdictOf, VibeHookDecision, VibeHookVerdict, verdictOf } from '../../common/hooks/hookOutcome.js';
 import { IVibeHooksMain, IVibeHooksService, VIBE_HOOKS_CHANNEL, VibeHookPayload, VibeHooksConfigKeys } from '../../common/hooks/vibeHookTypes.js';
+import { VibeDecisionOutcome, VibeGeminiDecisionTarget } from '../../common/hooks/geminiDecision.js';
+import { IVibeDynamicProvidersService } from '../../browser/vibeDynamicProvidersService.js';
 import { DEFAULT_TRAIL_LIMITS, recordToolCall, ToolTrailEntry, ToolTrailView, TrailLimits, trailView } from '../../common/hooks/toolCallTrail.js';
 import { DEFAULT_EXFILTRATION_WINDOW_SECONDS, describeExfiltrationFinding, findExfiltrationSequences } from '../../common/hooks/exfiltrationSequence.js';
 
@@ -70,6 +72,7 @@ class VibeHooksService extends Disposable implements IVibeHooksService {
 		@INotificationService private readonly _notifications: INotificationService,
 		@IWorkspaceContextService private readonly _workspace: IWorkspaceContextService,
 		@IWorkspaceTrustManagementService private readonly _trust: IWorkspaceTrustManagementService,
+		@IVibeDynamicProvidersService private readonly _dynamicProviders: IVibeDynamicProvidersService,
 	) {
 		super();
 		this._main = ProxyChannel.toService<IVibeHooksMain>(mainProcessService.getChannel(VIBE_HOOKS_CHANNEL));
@@ -88,6 +91,53 @@ class VibeHooksService extends Disposable implements IVibeHooksService {
 
 	private _folder(): URI | undefined {
 		return this._workspace.getWorkspace().folders[0]?.uri;
+	}
+
+	private _hookName(hook: VibeHook): string {
+		return hook.label ?? (hook.kind === 'gemini-decision' ? (hook.question ?? 'вопрос модели') : hook.command);
+	}
+
+	/**
+	 * The first active `protocol: "gemini"` provider that declares a Decisions API address.
+	 * Without `decisions.url` the hook has no endpoint and is treated as unavailable, never blocking.
+	 */
+	private _decisionTarget(): VibeGeminiDecisionTarget | undefined {
+		for (const provider of this._dynamicProviders.getState().providers) {
+			if (provider.entry.active === false || provider.paramsMissing.length) {
+				continue;
+			}
+			if (provider.entry.protocol !== 'gemini') {
+				continue;
+			}
+			const decisions = provider.entry.decisions;
+			const url = typeof decisions?.url === 'string' ? decisions.url.trim() : '';
+			if (!url) {
+				continue;
+			}
+			return {
+				url,
+				model: typeof decisions?.model === 'string' ? decisions.model.trim() || undefined : undefined,
+				auth: provider.entry.auth,
+				headers: provider.entry.headers,
+				query: provider.entry.query,
+				apiKey: this._dynamicProviders.getResolvedApiKey(provider.id),
+				apiKeyEnv: provider.entry.apiKeyEnv,
+			};
+		}
+		return undefined;
+	}
+
+	private async _askDecision(hook: VibeHook): Promise<VibeDecisionOutcome> {
+		const target = this._decisionTarget();
+		if (!target) {
+			return { kind: 'unavailable', reason: 'config' };
+		}
+		try {
+			return await this._main.runDecision({ target, question: hook.question ?? '', timeoutMs: hook.timeoutMs });
+		} catch (e) {
+			vibeLog.error('Hooks', `decision hook failed: ${(e as Error).message}`);
+			return { kind: 'unavailable', reason: 'network' };
+		}
 	}
 
 	private _hooksFile(): URI | undefined {
@@ -181,17 +231,27 @@ class VibeHooksService extends Disposable implements IVibeHooksService {
 
 			// Sequential on purpose: hooks of one event are a chain the project wrote in order,
 			// and a refusal should stop the rest rather than race them.
-			const verdicts = [];
+			const geminiDecisionEnabled = this._configuration.getValue<boolean>(VibeHooksConfigKeys.geminiDecisionEnabled) === true;
+			const verdicts: VibeHookVerdict[] = [];
 			for (const hook of hooks) {
-				const result = await this._main.runHook({
-					command: hook.command,
-					cwd: folder.fsPath,
-					timeoutMs: hook.timeoutMs,
-					event,
-					toolName: context.toolName,
-					payload,
-				});
-				const verdict = verdictOf({ hook, ...result });
+				let verdict: VibeHookVerdict;
+				if (hook.kind === 'gemini-decision') {
+					if (!geminiDecisionEnabled) {
+						this._notifyOnce(localize('vibeide.hooks.geminiDecision.disabled', "Хук «{0}» пропущен: включите настройку «Хуки: Gemini Decision», чтобы спрашивать модель о действии.", this._hookName(hook)));
+						continue;
+					}
+					verdict = decisionVerdictOf(hook, await this._askDecision(hook));
+				} else {
+					const result = await this._main.runHook({
+						command: hook.command,
+						cwd: folder.fsPath,
+						timeoutMs: hook.timeoutMs,
+						event,
+						toolName: context.toolName,
+						payload,
+					});
+					verdict = verdictOf({ hook, ...result });
+				}
 				verdicts.push(verdict);
 				if (verdict.kind === 'refuse') {
 					break;

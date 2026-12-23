@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { VibeHook, VibeHookEvent } from './hookConfig.js';
+import type { VibeDecisionOutcome } from './geminiDecision.js';
 
 /**
  * What a finished hook process means.
@@ -68,7 +69,7 @@ function trim(text: string): string {
 }
 
 function name(hook: VibeHook): string {
-	return hook.label ?? hook.command;
+	return hook.label ?? (hook.kind === 'gemini-decision' ? (hook.question ?? 'вопрос модели') : hook.command);
 }
 
 function text(value: unknown): string | undefined {
@@ -180,6 +181,41 @@ export function verdictOf(run: VibeHookRun): VibeHookVerdict {
 	}
 	const said = trim(run.stdout);
 	return said ? { kind: 'note', text: said } : { kind: 'ok' };
+}
+
+function unavailableWhy(outcome: Extract<VibeDecisionOutcome, { readonly kind: 'unavailable' }>): string {
+	switch (outcome.reason) {
+		case 'config':
+			return 'адрес Decisions API не настроен';
+		case 'timeout':
+			return `модель не ответила${outcome.detail ? ` за ${outcome.detail}` : ''}`;
+		case 'http':
+			return `сервис решений Gemini ответил ошибкой${outcome.detail ? ` (${outcome.detail})` : ''}`;
+		case 'network':
+			return 'запрос к сервису решений Gemini не удался';
+		case 'unreadable-answer':
+			return 'ответ модели не разобран как «да» или «нет»';
+	}
+}
+
+/**
+ * Turns a decision-hook answer into the same verdict language as a command hook: «да» refuses
+ * (for `preToolUse` and `pipelineStepEnd` the action does not happen), «нет» passes silently.
+ *
+ * Unavailability is deliberately NOT routed through `failureVerdict`: an unavailable model must
+ * behave as before the hook existed, so even `"onFailure": "block"` cannot
+ * turn a missing answer into a refusal — a timeout or an unconfigured endpoint must not lock work.
+ */
+export function decisionVerdictOf(hook: VibeHook, outcome: VibeDecisionOutcome): VibeHookVerdict {
+	if (outcome.kind === 'answered') {
+		if (outcome.answer === 'да') {
+			const question = hook.question ? ` на вопрос: ${hook.question}` : '';
+			return { kind: 'refuse', text: `Модель-классификатор ответила «да»${question}` };
+		}
+		return { kind: 'ok' };
+	}
+	const why = unavailableWhy(outcome);
+	return { kind: 'broken', text: `Хук «${name(hook)}» не получил ответа модели (${why}). Работа продолжается: без ответа модели хук не блокирует.` };
 }
 
 export interface VibeHookDecision {

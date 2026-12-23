@@ -51,10 +51,23 @@ export type VibeHookOnFailure = 'continue' | 'block';
 /** Допустимые значения `onFailure`; неизвестное читается как `continue` с предупреждением */
 export const VIBE_HOOK_ON_FAILURE_VALUES: readonly VibeHookOnFailure[] = ['continue', 'block'];
 
+/**
+ * How a hook reaches its verdict: a project command (the default), or a binary question to a
+ * Gemini Decisions API classifier. Both end in the same allow/refuse/broken contract.
+ */
+export type VibeHookKind = 'command' | 'gemini-decision';
+
+/** Допустимые значения `kind`; отсутствие поля — `command` */
+export const VIBE_HOOK_KINDS: readonly VibeHookKind[] = ['command', 'gemini-decision'];
+
 export interface VibeHook {
 	readonly event: VibeHookEvent;
-	/** Shell command. Runs with the workspace folder as its working directory. */
+	/** Вид хука: команда проекта (по умолчанию) или вопрос модели «да/нет» */
+	readonly kind: VibeHookKind;
+	/** Shell command. Runs with the workspace folder as its working directory. Empty for `gemini-decision`. */
 	readonly command: string;
+	/** Вопрос модели для вида `gemini-decision`; для команды не используется */
+	readonly question?: string;
 	/**
 	 * Tool names this hook applies to; empty means every tool. Ignored for `turnEnd`.
 	 * Matching is exact — a glob would quietly widen a rule the author wrote to be narrow.
@@ -126,12 +139,31 @@ export function parseHookConfig(raw: string): VibeHookConfig {
 			return;
 		}
 		const event = asString(record?.['event']) as VibeHookEvent | undefined;
-		const command = asString(record?.['command']);
 		if (!event || !VIBE_HOOK_EVENTS.includes(event)) {
 			problems.push(`Хук №${index + 1}: неизвестное событие «${String(record?.['event'])}». Допустимо: ${VIBE_HOOK_EVENTS.join(', ')}.`);
 			return;
 		}
-		if (!command) {
+		const rawKind = record?.['kind'];
+		let kind: VibeHookKind = 'command';
+		if (rawKind !== undefined) {
+			if (rawKind === 'command' || rawKind === 'gemini-decision') {
+				kind = rawKind;
+			} else {
+				problems.push(`Хук №${index + 1}: неизвестный вид «${String(rawKind)}». Допустимо: ${VIBE_HOOK_KINDS.join(', ')}.`);
+				return;
+			}
+		}
+		const command = asString(record?.['command']);
+		const question = asString(record?.['question']);
+		if (kind === 'gemini-decision') {
+			if (!question) {
+				problems.push(`Хук №${index + 1}: для вида gemini-decision нужен вопрос «question».`);
+				return;
+			}
+			if (command) {
+				problems.push(`Хук №${index + 1}: «command» не применяется к виду gemini-decision — поле проигнорировано.`);
+			}
+		} else if (!command) {
 			problems.push(`Хук №${index + 1}: пустая команда.`);
 			return;
 		}
@@ -164,10 +196,19 @@ export function parseHookConfig(raw: string): VibeHookConfig {
 		// имя может принадлежать инструменту будущей версии, а файл обязан пережить обновление
 		for (const tool of toolsApply ? tools : []) {
 			if (!KNOWN_AGENT_TOOL_NAMES.has(tool)) {
-				problems.push(`Хук №${index + 1} «${label ?? command}» никогда не сработает: matcher «${tool}» не совпадает ни с одним инструментом агента.`);
+				problems.push(`Хук №${index + 1} «${label ?? question ?? command}» никогда не сработает: matcher «${tool}» не совпадает ни с одним инструментом агента.`);
 			}
 		}
-		hooks.push({ event, command, tools: toolsApply ? tools : [], timeoutMs, label, onFailure });
+		hooks.push({
+			event,
+			kind,
+			command: kind === 'gemini-decision' ? '' : (command ?? ''),
+			question: kind === 'gemini-decision' ? question : undefined,
+			tools: toolsApply ? tools : [],
+			timeoutMs,
+			label,
+			onFailure,
+		});
 	});
 
 	return { hooks, problems };
