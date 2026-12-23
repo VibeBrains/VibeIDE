@@ -32,11 +32,9 @@ export type VoiceStreamingModelPaths =
 	| { readonly kind: 'transducer'; readonly encoder: string; readonly decoder: string; readonly joiner: string; readonly tokens: string };
 
 /** Offline (phrase re-decode) model descriptor with absolute file paths — worker input. */
-export interface VoiceOfflineModelPaths {
-	readonly kind: 'nemo-ctc';
-	readonly model: string;
-	readonly tokens: string;
-}
+export type VoiceOfflineModelPaths =
+	| { readonly kind: 'nemo-ctc'; readonly model: string; readonly tokens: string }
+	| { readonly kind: 'cohere-transcribe'; readonly encoder: string; readonly decoder: string; readonly tokens: string; readonly language: string };
 
 /** Everything the worker needs to build recognizers for one session. */
 export interface VoiceSessionModelPaths {

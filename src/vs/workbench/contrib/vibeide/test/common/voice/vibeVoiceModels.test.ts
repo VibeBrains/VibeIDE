@@ -46,8 +46,30 @@ suite('Voice input — model catalog', () => {
 			tokens: '/root/sherpa-onnx-nemo-ctc-giga-am-v3-russian-2025-12-16/tokens.txt',
 		});
 		assert.deepStrictEqual(
-			slashDeep([resolveVoiceBatchOfflinePaths('/root', 'en', 'small').model, resolveVoiceBatchOfflinePaths('/root', 'en', 'medium').model]),
-			['/root/sherpa-onnx-nemo-ctc-en-conformer-small/model.int8.onnx', '/root/sherpa-onnx-nemo-ctc-en-conformer-medium/model.int8.onnx'],
+			slashDeep([
+				resolveVoiceBatchOfflinePaths('/root', 'en', 'small'),
+				resolveVoiceBatchOfflinePaths('/root', 'en', 'medium'),
+				resolveVoiceBatchOfflinePaths('/root', 'en', 'cohere-nano'),
+			]),
+			[
+				{
+					kind: 'nemo-ctc',
+					model: '/root/sherpa-onnx-nemo-ctc-en-conformer-small/model.int8.onnx',
+					tokens: '/root/sherpa-onnx-nemo-ctc-en-conformer-small/tokens.txt',
+				},
+				{
+					kind: 'nemo-ctc',
+					model: '/root/sherpa-onnx-nemo-ctc-en-conformer-medium/model.int8.onnx',
+					tokens: '/root/sherpa-onnx-nemo-ctc-en-conformer-medium/tokens.txt',
+				},
+				{
+					kind: 'cohere-transcribe',
+					encoder: '/root/sherpa-onnx-cohere-transcribe-2.0-nano-int8/cohere-encoder.int8.onnx',
+					decoder: '/root/sherpa-onnx-cohere-transcribe-2.0-nano-int8/cohere-decoder.int8.onnx',
+					tokens: '/root/sherpa-onnx-cohere-transcribe-2.0-nano-int8/tokens.txt',
+					language: 'en',
+				},
+			],
 		);
 		// ru batch reuses a file already in the dictation bundle → no extra download.
 		assert.deepStrictEqual(slashDeep(voiceBatchRequiredFilesForProfile('ru', 'small')), [
@@ -58,13 +80,15 @@ suite('Voice input — model catalog', () => {
 		// en batch files are NOT part of the streaming dictation bundle.
 		const enBatch = voiceBatchRequiredFilesForProfile('en', 'medium')[0];
 		assert.ok(!voiceRequiredFilesForProfile('en').includes(enBatch), 'en batch model must be independent of dictation');
+		assert.ok(voiceBatchRequiredFilesForProfile('en', 'cohere-nano').includes('sherpa-onnx-cohere-transcribe-2.0-nano-int8/cohere-encoder.int8.onnx'));
 		assert.ok(voiceBatchDownloadBytesForProfile('en', 'small') < voiceBatchDownloadBytesForProfile('en', 'medium'));
+		assert.ok(voiceBatchDownloadBytesForProfile('en', 'medium') < voiceBatchDownloadBytesForProfile('en', 'cohere-nano'));
 	});
 
 	test('englishBatchModel config normalizes to a known tier (default small)', () => {
 		assert.deepStrictEqual(
-			[resolveVoiceEnglishBatchTier('small'), resolveVoiceEnglishBatchTier('medium'), resolveVoiceEnglishBatchTier('large'), resolveVoiceEnglishBatchTier(undefined), resolveVoiceEnglishBatchTier(42)],
-			['small', 'medium', 'small', 'small', 'small'],
+			[resolveVoiceEnglishBatchTier('small'), resolveVoiceEnglishBatchTier('medium'), resolveVoiceEnglishBatchTier('cohere-nano'), resolveVoiceEnglishBatchTier('large'), resolveVoiceEnglishBatchTier(undefined), resolveVoiceEnglishBatchTier(42)],
+			['small', 'medium', 'cohere-nano', 'small', 'small', 'small'],
 		);
 	});
 

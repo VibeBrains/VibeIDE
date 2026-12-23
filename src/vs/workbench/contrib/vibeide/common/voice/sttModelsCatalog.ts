@@ -38,12 +38,9 @@ export type SttStreamingModel =
 	| { readonly kind: 'transducer'; readonly archive: string; readonly encoder: string; readonly decoder: string; readonly joiner: string; readonly tokens: string };
 
 /** Model that decodes a finished phrase again, or a recording as a whole. */
-export interface SttOfflineModel {
-	readonly kind: 'nemo-ctc';
-	readonly archive: string;
-	readonly model: string;
-	readonly tokens: string;
-}
+export type SttOfflineModel =
+	| { readonly kind: 'nemo-ctc'; readonly archive: string; readonly model: string; readonly tokens: string }
+	| { readonly kind: 'cohere-transcribe'; readonly archive: string; readonly encoder: string; readonly decoder: string; readonly tokens: string; readonly language: string };
 
 /** What dictation in one language is made of. */
 export interface SttProfile {
@@ -52,7 +49,7 @@ export interface SttProfile {
 }
 
 export type SttProfileKey = 'ru' | 'en';
-export type SttBatchKey = 'ru' | 'en-small' | 'en-medium';
+export type SttBatchKey = 'ru' | 'en-small' | 'en-medium' | 'en-cohere-nano';
 
 export interface SttModelsCatalog {
 	readonly version: 1;
@@ -70,7 +67,7 @@ export interface ParsedSttModelsCatalog {
 }
 
 const PROFILE_KEYS: readonly SttProfileKey[] = ['ru', 'en'];
-const BATCH_KEYS: readonly SttBatchKey[] = ['ru', 'en-small', 'en-medium'];
+const BATCH_KEYS: readonly SttBatchKey[] = ['ru', 'en-small', 'en-medium', 'en-cohere-nano'];
 const SHA256 = /^[0-9a-f]{64}$/;
 
 /** Comments and trailing commas out, strings untouched: enough JSONC for a data file of the set. */
@@ -168,11 +165,20 @@ export function parseSttModelsCatalog(jsonc: string): ParsedSttModelsCatalog {
 		return ok;
 	};
 	const offlineOf = (where: string, value: unknown): SttOfflineModel | undefined => {
-		if (!isObject(value) || value['kind'] !== 'nemo-ctc') {
-			problems.push(`${where}: kind «nemo-ctc» is expected`);
-			return undefined;
+		if (isObject(value) && value['kind'] === 'nemo-ctc') {
+			return checkModel(where, value, ['model', 'tokens']) ? value as unknown as SttOfflineModel : undefined;
 		}
-		return checkModel(where, value, ['model', 'tokens']) ? value as unknown as SttOfflineModel : undefined;
+		if (isObject(value) && value['kind'] === 'cohere-transcribe') {
+			const filesOk = checkModel(where, value, ['encoder', 'decoder', 'tokens']);
+			const language = text(value['language']);
+			if (!language) {
+				problems.push(`${where}: language is missing`);
+				return undefined;
+			}
+			return filesOk ? value as unknown as SttOfflineModel : undefined;
+		}
+		problems.push(`${where}: kind «nemo-ctc» or «cohere-transcribe» is expected`);
+		return undefined;
 	};
 
 	const profiles: Partial<Record<SttProfileKey, SttProfile>> = {};

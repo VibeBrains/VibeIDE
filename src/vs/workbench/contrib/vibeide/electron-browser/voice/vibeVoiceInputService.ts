@@ -495,7 +495,7 @@ class VibeVoiceInputService extends Disposable implements IVibeVoiceInputService
 		if (!this.storageService.getBoolean(CLOUD_VOICE_CONSENT_KEY, StorageScope.APPLICATION, false)) {
 			const consented = await this.vibeModalService.confirmModal({
 				title: localize('vibeVoice.cloudConsentTitle', "Распознавать речь в облаке Gemini?"),
-				body: localize('vibeVoice.cloudConsentBody', "Звук диктовки будет отправляться в Google (модель gemini-3.5-transcribe-live) и оплачиваться по вашему ключу Gemini — около $0.009 за минуту. Вернуть локальное распознавание можно настройкой «vibeide.voice.engine»."),
+				body: localize('vibeVoice.cloudConsentBody', "Звук диктовки будет отправляться в Google (модель gemini-transcribe-live-1) и оплачиваться по вашему ключу Gemini — около $0.0064 за минуту. Вернуть локальное распознавание можно настройкой «vibeide.voice.engine»."),
 				icon: 'mic',
 				okLabel: localize('vibeVoice.cloudConsentYes', "Разрешить"),
 				cancelLabel: localize('vibeVoice.cloudConsentNo', "Отмена"),

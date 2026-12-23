@@ -21,9 +21,9 @@ const MAX_QUEUED_CHUNKS = 400;
  * the new one is set up, then drops the old one — a dictation longer than one connection keeps going.
  *
  * The replacement is opened on a timer, a minute before the vendor's 10-minute limit, and `goAway` only
- * brings it forward when the server bothers to send one. The other way round — waiting for `goAway` —
- * is waiting for a signal this model's page never promises: the socket closes mid-word and the user
- * sees «connection closed by the server» after ten minutes of dictation.
+ * brings it forward when the server bothers to send one. Waiting for `goAway` alone is waiting for a
+ * signal that may never arrive: the socket closes mid-word and the user sees «connection closed by the
+ * server» after ten minutes of dictation.
  */
 export class GeminiTranscribeSession {
 

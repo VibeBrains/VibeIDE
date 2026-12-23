@@ -24,7 +24,7 @@ const REPO_ROOT = join(fileURLToPath(import.meta.url), '..', '..', '..', '..', '
 
 const FILE_FIELDS = ['archives', 'batch', 'profiles', 'sampleRate', 'version'];
 const ARCHIVE_FIELDS = ['dir', 'files', 'id', 'license', 'sha256', 'sizeBytes', 'source', 'url'];
-const MODEL_FIELDS = ['archive', 'decoder', 'encoder', 'joiner', 'kind', 'model', 'tokens'];
+const MODEL_FIELDS = ['archive', 'decoder', 'encoder', 'joiner', 'kind', 'language', 'model', 'tokens'];
 const PROFILE_FIELDS = ['final', 'streaming'];
 
 suite('каталог моделей речи — набор .vibe и сборка', () => {

@@ -24,8 +24,8 @@ import { STT_MODELS_JSONC } from './sttModels.generated.js';
 import { VoiceOfflineModelPaths, VoiceProfileId, VoiceSessionModelPaths, VoiceStreamingModelPaths } from './vibeVoiceTypes.js';
 
 /** Quality tier of the English offline batch model (`/watch` transcription). */
-export type VoiceEnglishBatchTier = 'small' | 'medium';
-export const VOICE_ENGLISH_BATCH_TIERS: readonly VoiceEnglishBatchTier[] = ['small', 'medium'];
+export type VoiceEnglishBatchTier = 'small' | 'medium' | 'cohere-nano';
+export const VOICE_ENGLISH_BATCH_TIERS: readonly VoiceEnglishBatchTier[] = ['small', 'medium', 'cohere-nano'];
 export const VOICE_ENGLISH_BATCH_TIER_DEFAULT: VoiceEnglishBatchTier = 'small';
 
 /** One downloadable archive that unpacks into `<modelsRoot>/<dir>/`. */
@@ -66,7 +66,16 @@ function filesOf(archive: SttModelArchive): string[] {
 
 function offlinePathsOf(modelsRoot: string, model: SttOfflineModel): VoiceOfflineModelPaths {
 	const dir = archiveById(model.archive).dir;
-	return { kind: model.kind, model: join(modelsRoot, dir, model.model), tokens: join(modelsRoot, dir, model.tokens) };
+	if (model.kind === 'cohere-transcribe') {
+		return {
+			kind: 'cohere-transcribe',
+			encoder: join(modelsRoot, dir, model.encoder),
+			decoder: join(modelsRoot, dir, model.decoder),
+			tokens: join(modelsRoot, dir, model.tokens),
+			language: model.language,
+		};
+	}
+	return { kind: 'nemo-ctc', model: join(modelsRoot, dir, model.model), tokens: join(modelsRoot, dir, model.tokens) };
 }
 
 /**
@@ -94,7 +103,8 @@ export function voiceDownloadBytesForProfile(profileId: VoiceProfileId): number 
 /**
  * Offline archives a profile needs for BATCH transcription (`/watch`). RU reuses GigaAM
  * (already in the dictation bundle — same dir/files, never downloaded twice); EN uses the
- * chosen CTC tier, which the streaming-only dictation bundle does NOT contain.
+ * chosen tier (NeMo CTC or Cohere Transcribe 2 Nano), which the streaming-only dictation
+ * bundle does NOT contain.
  */
 export function voiceBatchArchivesForProfile(profileId: VoiceProfileId, englishTier: VoiceEnglishBatchTier): readonly VoiceModelArchive[] {
 	return [archiveById(batchModel(profileId, englishTier).archive)];

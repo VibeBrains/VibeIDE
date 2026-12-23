@@ -75,6 +75,19 @@ function onlineModelConfig(streaming: VoiceStreamingModelPaths, numThreads: numb
 	};
 }
 
+function offlineModelConfig(offline: VoiceOfflineModelPaths, numThreads: number): object {
+	if (offline.kind === 'cohere-transcribe') {
+		return {
+			cohereTranscribe: { encoder: offline.encoder, decoder: offline.decoder, language: offline.language },
+			tokens: offline.tokens,
+			numThreads,
+			provider: 'cpu',
+			debug: 0,
+		};
+	}
+	return { nemoCtc: { model: offline.model }, tokens: offline.tokens, numThreads, provider: 'cpu', debug: 0 };
+}
+
 class VoiceEngine {
 	readonly key: string;
 	readonly online: SherpaOnlineRecognizer;
@@ -99,7 +112,7 @@ class VoiceEngine {
 	private static createOffline(sherpa: SherpaApi, offline: VoiceOfflineModelPaths, numThreads: number): SherpaOfflineRecognizer {
 		return new sherpa.OfflineRecognizer({
 			featConfig: { sampleRate: VOICE_SAMPLE_RATE, featureDim: 80 },
-			modelConfig: { nemoCtc: { model: offline.model }, tokens: offline.tokens, numThreads, provider: 'cpu', debug: 0 },
+			modelConfig: offlineModelConfig(offline, numThreads),
 		});
 	}
 
@@ -132,7 +145,7 @@ async function ensureBatchRecognizer(offline: VoiceOfflineModelPaths, numThreads
 			key,
 			recognizer: new sherpa.OfflineRecognizer({
 				featConfig: { sampleRate: VOICE_SAMPLE_RATE, featureDim: 80 },
-				modelConfig: { nemoCtc: { model: offline.model }, tokens: offline.tokens, numThreads, provider: 'cpu', debug: 0 },
+				modelConfig: offlineModelConfig(offline, numThreads),
 			}),
 		};
 	}

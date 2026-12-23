@@ -133,7 +133,7 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 			enum: ['local', 'gemini'],
 			enumDescriptions: [
 				localize('vibeide.voice.engine.local', 'Локально: модели на этом компьютере, звук никуда не уходит.'),
-				localize('vibeide.voice.engine.gemini', 'Облако Gemini (gemini-3.5-transcribe-live): звук уходит в Google, модели скачивать не нужно. Ключ — тот, что введён у провайдера Gemini, или переменная GEMINI_API_KEY. Около $0.009 за минуту.'),
+				localize('vibeide.voice.engine.gemini', 'Облако Gemini (gemini-transcribe-live-1): звук уходит в Google, модели скачивать не нужно. Ключ — тот, что введён у провайдера Gemini, или переменная GEMINI_API_KEY. Около $0.0064 за минуту.'),
 			],
 			default: 'local',
 			description: localize('vibeide.voice.engine', 'Кто распознаёт диктовку. Переключается в любой момент, следующая диктовка идёт уже новым движком; при первом облачном запуске IDE спросит согласие. Разбор аудио командой /watch всегда локальный.'),
@@ -186,6 +186,7 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 			enumDescriptions: [
 				localize('vibeide.voice.englishBatchModel.small', 'Небольшая модель (~19 МБ загрузки) — быстрее и легче, для английского подкаста обычно достаточно.'),
 				localize('vibeide.voice.englishBatchModel.medium', 'Модель побольше (~38 МБ загрузки) — точнее ценой скорости и памяти.'),
+				localize('vibeide.voice.englishBatchModel.cohere-nano', 'Cohere Transcribe 2 Nano (~590 МБ загрузки) — английский и ещё 13 языков; русского среди них нет. Тяжелее остальных моделей.'),
 			],
 			default: VOICE_ENGLISH_BATCH_TIER_DEFAULT,
 			description: localize('vibeide.voice.englishBatchModel', 'Какую модель распознавания использовать для разбора АНГЛИЙСКОГО аудио командой /watch без субтитров. На русский не влияет (там используется GigaAM).'),
