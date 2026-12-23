@@ -66,6 +66,7 @@ suite('VibeAcpSessionsService — кто отвечает на вопрос вн
 					return { confirmed: options.confirmed ? options.confirmed() : true };
 				},
 			} as never,
+			{ run: async () => ({ blocked: false, ran: false, agentMessage: undefined, brokenHooks: [] }), readConfig: async () => ({ hooks: [], problems: [] }) } as never,
 		));
 		return { service, events, answers, snapshots, audit, dialogs };
 	}

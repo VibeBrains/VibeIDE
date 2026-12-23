@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { createDecorator } from '../../../../../platform/instantiation/common/instantiation.js';
+import type { GuestFailureClass } from '../llmErrorRetry.js';
 import { VibeHookEvent, VibeHookConfig } from './hookConfig.js';
 import { VibeHookDecision } from './hookOutcome.js';
 import { ToolTrailView } from './toolCallTrail.js';
@@ -51,6 +52,14 @@ export interface VibeHookPayload {
 	 * and a megabyte through stdin is a way to hang the turn, not to inform the script.
 	 */
 	readonly answer?: string;
+	/** Guest agent id in `.vibe/agents.json` — only for a guest's `turnEnd`. */
+	readonly agentId?: string;
+	/** Why the provider failed a guest turn, named by a class rather than a raw error line — only for a failed guest `turnEnd`. */
+	readonly failureClass?: GuestFailureClass;
+	/** How long the failed guest turn waited before giving up, when its error named the wait. */
+	readonly failureTimeoutMs?: number;
+	/** The failure class a guest turn has just recovered from — only for the first successful `turnEnd` after a failure. */
+	readonly recoveredAfter?: GuestFailureClass;
 }
 
 export interface VibeHookRunRequest {
@@ -88,7 +97,7 @@ export interface IVibeHooksService {
 	 * Runs the hooks attached to this moment and folds them into one decision.
 	 * Never throws: a failure inside the hook machinery must not take the turn down with it.
 	 */
-	run(event: VibeHookEvent, context: { toolName?: string; params?: { [name: string]: unknown }; mcpServerName?: string; changedFiles?: readonly string[]; pipeline?: string; step?: number; role?: string; model?: string; wave?: string; answer?: string }): Promise<VibeHookDecision>;
+	run(event: VibeHookEvent, context: { toolName?: string; params?: { [name: string]: unknown }; mcpServerName?: string; changedFiles?: readonly string[]; pipeline?: string; step?: number; role?: string; model?: string; wave?: string; answer?: string; agentId?: string; failureClass?: GuestFailureClass; failureTimeoutMs?: number; recoveredAfter?: GuestFailureClass }): Promise<VibeHookDecision>;
 	/** Hooks declared by the project right now, for the settings panel and the doctor. */
 	readConfig(): Promise<VibeHookConfig>;
 }

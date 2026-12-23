@@ -5,7 +5,7 @@
 
 import * as assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { decideLlmRetry, firstRetryAfterSeconds, formatWaitDuration, LlmErrorFacts, LlmRetryContext, LlmRetryDecision, parseRetryAfterSeconds, unavailabilityOf } from '../../common/llmErrorRetry.js';
+import { classifyGuestFailure, decideLlmRetry, firstRetryAfterSeconds, formatTimeoutDuration, formatWaitDuration, guestFailureReason, guestRecoveryMessage, LlmErrorFacts, LlmRetryContext, LlmRetryDecision, parseFailureTimeoutMs, parseRetryAfterSeconds, unavailabilityOf } from '../../common/llmErrorRetry.js';
 import { buildContextOverflowError, buildEmptyResponseError } from '../../common/sendLLMMessageTypes.js';
 
 suite('LLM error retry', () => {
@@ -265,5 +265,34 @@ suite('LLM error retry', () => {
 
 	test('срок ожидания словами: секунды, минуты, часы, сутки', () => {
 		assert.deepStrictEqual([45, 119, 300, 7199, 7200, 3 * 3600, 453966].map(formatWaitDuration), ['45 с', '119 с', '5 мин', '120 мин', '2 ч', '3 ч', '5 сут']);
+	});
+
+	test('сбой хода гостя: класс провайдера по тексту и статусу, таймаут читается человеком', () => {
+		const messages: Record<string, string> = {
+			'лимит': '429 Too Many Requests',
+			'авторизация': 'Unauthorized: invalid x-api-key',
+			'сервер': 'HTTP 503 Service Unavailable',
+			'сеть': 'fetch failed: read ECONNRESET',
+			'таймаут шлюза': 'Gateway timeout: provider did not answer',
+			'таймаут запроса': 'Request timed out after 45 s',
+			'неизвестно': 'Something odd happened',
+		};
+		assert.deepStrictEqual(
+			{
+				классы: Object.fromEntries(Object.entries(messages).map(([name, text]) => [name, classifyGuestFailure(text)])),
+				статусы: [classifyGuestFailure('', 401), classifyGuestFailure('', 408), classifyGuestFailure('', 429), classifyGuestFailure('', 502), classifyGuestFailure('', 200)],
+				пусто: classifyGuestFailure('   '),
+			},
+			{
+				классы: { 'лимит': 'rateLimit', 'авторизация': 'auth', 'сервер': 'serverError', 'сеть': 'network', 'таймаут шлюза': 'timeout', 'таймаут запроса': 'timeout', 'неизвестно': 'unknown' },
+				статусы: ['auth', 'timeout', 'rateLimit', 'serverError', 'unknown'],
+				пусто: 'unknown',
+			});
+		const timeouts = ['timed out after 30 s', 'timeout 120000ms', 'таймаут 2 мин', 'timed out after 1.5 h', 'timed out'].map(parseFailureTimeoutMs);
+		assert.deepStrictEqual(timeouts, [30_000, 120_000, 120_000, 5_400_000, undefined]);
+		assert.deepStrictEqual([500, 1000, 90_000, 1_800_000, 3_600_000].map(formatTimeoutDuration), ['500 мс', '1 с', '1 мин 30 с', '30 мин', '1 ч']);
+		assert.deepStrictEqual(
+			[guestRecoveryMessage('rateLimit'), guestRecoveryMessage('timeout', 90_000), guestRecoveryMessage('unknown'), guestFailureReason('network')],
+			['Внешний агент восстановился после лимита запросов.', 'Внешний агент восстановился после таймаута ожидания (1 мин 30 с).', 'Внешний агент восстановился после сбоя провайдера.', 'обрыва связи с провайдером']);
 	});
 });

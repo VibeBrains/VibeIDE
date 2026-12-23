@@ -27,7 +27,7 @@ import { AcpEvent, IAcpAgentLaunch, IAcpPermissionRequest, IAcpReconnection, IAc
 import { AcpReconnectMode, AcpStopReason, agentCommandOf, IAcpAuthStatus, IAcpCommand, IAcpConfigOption, IAcpDiff, IAcpInitialConfigOption, IAcpPromptCapabilities, IAcpPromptSuggestion, IAcpQuotaStatus, isCompactionSettled } from '../../common/acp/acpProtocol.js';
 import { ACP_EMBED_MAX_CHARS_DEFAULT, ACP_EMBED_MAX_CHARS_KEY, AcpContextItem, IAcpEditorState, buildAcpPromptBlocks } from '../../common/acp/acpPromptContext.js';
 import { AcpLogEntry, AcpSessionLog, IAcpSessionSnapshot } from '../../common/acp/acpSessionLog.js';
-import { buildAcpCompactionAudit, buildAcpNoticeAudit, buildAcpPermissionAudit, buildAcpPermissionExpansionAudit, buildAcpSessionAudit, buildAcpToolCallAudit, buildAcpTrustAudit, isPermissionModeExpansion } from '../../common/acp/acpAudit.js';
+import { buildAcpCompactionAudit, buildAcpNoticeAudit, buildAcpPermissionAudit, buildAcpPermissionExpansionAudit, buildAcpSessionAudit, buildAcpToolCallAudit, buildAcpTrustAudit, buildAcpTurnAudit, isPermissionModeExpansion } from '../../common/acp/acpAudit.js';
 import { AGENT_TRUST_STORAGE_KEY, AcpAgentTrustStore, agentLaunchFingerprint, decodeAgentTrustStore, encodeAgentTrustStore, isAgentLaunchTrusted, withTrustedAgent } from '../../common/acp/acpAgentTrust.js';
 import { AuditEvent, IAuditLogService } from '../../common/auditLogService.js';
 import { IVibeAcpService } from '../../common/acp/vibeAcpService.js';
@@ -53,6 +53,8 @@ import { IVibeAcpRegistryService } from './vibeAcpRegistryService.js';
 import { IVibeAcpEditReviewService } from './vibeAcpEditReview.js';
 import { VibeAgentEntry } from '../../common/acp/vibeAgentsFile.js';
 import { BREVITY_SETTING, BrevityLevel, brevityForAgent, brevityLevelOf } from '../../common/prompt/brevity.js';
+import { classifyGuestFailure, guestRecoveryMessage, GuestFailureClass, parseFailureTimeoutMs } from '../../common/llmErrorRetry.js';
+import { IVibeHooksService } from '../../common/hooks/vibeHookTypes.js';
 
 export const IVibeAcpSessionsService = createDecorator<IVibeAcpSessionsService>('vibeAcpSessionsService');
 
@@ -210,6 +212,8 @@ interface ISessionState {
 	ideMcp?: IIdeMcpIssued;
 	/** The «Краткие ответы» level the agent was last given; undefined — it has not been told anything */
 	brevitySent?: BrevityLevel;
+	/** Сбой провайдера на прошлом ходу: следующий удачный ход скажет, после чего гость восстановился */
+	lastFailure?: { readonly failureClass: GuestFailureClass; readonly timeoutMs?: number };
 }
 
 export class VibeAcpSessionsService extends Disposable implements IVibeAcpSessionsService {
@@ -242,6 +246,7 @@ export class VibeAcpSessionsService extends Disposable implements IVibeAcpSessio
 		@IStorageService private readonly _storageService: IStorageService,
 		@IVibeAcpEditReviewService private readonly _review: IVibeAcpEditReviewService,
 		@IDialogService private readonly _dialogService: IDialogService,
+		@IVibeHooksService private readonly _hooksService: IVibeHooksService,
 	) {
 		super();
 		this._register(this._acpService.onEvent(event => this._observe(event)));
@@ -401,6 +406,7 @@ export class VibeAcpSessionsService extends Disposable implements IVibeAcpSessio
 		const brevity = brevityLevelOf(this._configurationService.getValue(BREVITY_SETTING));
 		const command = agentCommandOf(request.text, state.commands);
 		const note = command ? undefined : brevityForAgent(state.brevitySent, brevity);
+		const recoveredFrom = state.lastFailure;
 		try {
 			const blocks = buildAcpPromptBlocks({
 				text: request.text,
@@ -418,12 +424,56 @@ export class VibeAcpSessionsService extends Disposable implements IVibeAcpSessio
 			if (!command) {
 				state.brevitySent = brevity;
 			}
+			if (recoveredFrom) {
+				state.lastFailure = undefined;
+				state.log.appendNotice(guestRecoveryMessage(recoveredFrom.failureClass, recoveredFrom.timeoutMs));
+				this._audit(buildAcpTurnAudit({
+					agentId: state.agentId,
+					sessionId: state.sessionId,
+					outcome: 'recovered',
+					failureClass: recoveredFrom.failureClass,
+					...(recoveredFrom.timeoutMs === undefined ? {} : { timeoutMs: recoveredFrom.timeoutMs }),
+				}, Date.now()));
+				void this._runGuestTurnHooks(state, { recoveredAfter: recoveredFrom.failureClass });
+			}
 		} catch (err) {
-			state.error = err instanceof Error ? err.message : String(err);
+			const message = err instanceof Error ? err.message : String(err);
+			state.error = message;
+			const failureClass = classifyGuestFailure(message);
+			const timeoutMs = failureClass === 'timeout' ? parseFailureTimeoutMs(message) : undefined;
+			state.lastFailure = { failureClass, ...(timeoutMs === undefined ? {} : { timeoutMs }) };
+			this._audit(buildAcpTurnAudit({
+				agentId: state.agentId,
+				sessionId: state.sessionId,
+				outcome: 'failed',
+				failureClass,
+				...(timeoutMs === undefined ? {} : { timeoutMs }),
+				error: message,
+			}, Date.now()));
+			void this._runGuestTurnHooks(state, { failureClass, ...(timeoutMs === undefined ? {} : { failureTimeoutMs: timeoutMs }) });
 		} finally {
 			state.busy = false;
 			state.log.settleTurn();
 			this._onDidChange.fire();
+		}
+	}
+
+	/** Конец хода гостя: хук проекта получает класс сбоя провайдера или восстановление после него */
+	private async _runGuestTurnHooks(state: ISessionState, failure: { failureClass?: GuestFailureClass; failureTimeoutMs?: number; recoveredAfter?: GuestFailureClass }): Promise<void> {
+		try {
+			const paths = new Set<string>();
+			for (const entry of state.log.snapshot.entries.slice(state.turnStart)) {
+				if (entry.kind === 'tool') {
+					for (const path of entry.paths) { paths.add(path); }
+				}
+			}
+			await this._hooksService.run('turnEnd', {
+				agentId: state.agentId,
+				changedFiles: [...paths],
+				...failure,
+			});
+		} catch {
+			// Хук не должен ронять ход гостя: его сбой — не сбой агента
 		}
 	}
 

@@ -59,6 +59,7 @@ suite('VibeAcpSessionsService — проводка правок на разбо�
 				forget: (sessionId: string) => { calls.push(`forget ${sessionId}`); },
 			} as never,
 			{ confirm: async () => ({ confirmed: true }) } as never,
+			{ run: async () => ({ blocked: false, ran: false, agentMessage: undefined, brokenHooks: [] }), readConfig: async () => ({ hooks: [], problems: [] }) } as never,
 		));
 		return { service, events, calls, settled, remembered };
 	}

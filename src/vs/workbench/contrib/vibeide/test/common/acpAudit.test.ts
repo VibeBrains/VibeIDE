@@ -5,7 +5,7 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { buildAcpCompactionAudit, buildAcpNoticeAudit, buildAcpPermissionAudit, buildAcpPermissionExpansionAudit, buildAcpSessionAudit, buildAcpToolCallAudit, buildAcpTrustAudit, isPermissionModeExpansion, permissionOutcomeOf } from '../../common/acp/acpAudit.js';
+import { buildAcpCompactionAudit, buildAcpNoticeAudit, buildAcpPermissionAudit, buildAcpPermissionExpansionAudit, buildAcpSessionAudit, buildAcpToolCallAudit, buildAcpTrustAudit, buildAcpTurnAudit, isPermissionModeExpansion, permissionOutcomeOf } from '../../common/acp/acpAudit.js';
 
 suite('acpAudit — гостевой агент в журнале аудита', () => {
 
@@ -145,6 +145,16 @@ suite('acpAudit — гостевой агент в журнале аудита',
 		], [
 			{ ts: 1, actor: 'guest', actorId: 'claude', action: 'acp_notice', traceId: 's-1', ok: true, meta: { severity: 'warning', title: 'Задача остановлена' } },
 			{ ts: 2, actor: 'guest', actorId: 'claude', action: 'acp_notice', traceId: 's-1', ok: true, meta: { severity: 'error', title: '[REDACTED LINE]', description: `${'x '.repeat(100)}…` } },
+		]);
+	});
+
+	test('ход гостя: сбой провайдера называет класс и ожидание, восстановление — после чего', () => {
+		assert.deepStrictEqual([
+			buildAcpTurnAudit({ ...scope, outcome: 'failed', failureClass: 'timeout', timeoutMs: 90_000, error: 'Request timed out after 90 s' }, 1),
+			buildAcpTurnAudit({ ...scope, outcome: 'recovered', failureClass: 'rateLimit' }, 2),
+		], [
+			{ ts: 1, actor: 'guest', actorId: 'claude', action: 'acp_turn', traceId: 's-1', ok: false, meta: { outcome: 'failed', failureClass: 'timeout', timeoutMs: 90000, error: 'Request timed out after 90 s' } },
+			{ ts: 2, actor: 'guest', actorId: 'claude', action: 'acp_turn', traceId: 's-1', ok: true, meta: { outcome: 'recovered', failureClass: 'rateLimit' } },
 		]);
 	});
 

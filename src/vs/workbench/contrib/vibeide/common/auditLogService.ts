@@ -113,6 +113,8 @@ export interface AuditEvent {
 	| 'acp_session' | 'acp_permission' | 'acp_tool_call'
 	// Живое уведомление гостя и терминальная граница сжатия его контекста
 	| 'acp_notice' | 'acp_compaction'
+	// Сбой хода гостя у провайдера (класс причины) и восстановление после него
+	| 'acp_turn'
 	// Расширение прав гостя (разрешение на сессию или более широкий режим) и доверие к запуску агента
 	| 'acp_permission_expansion' | 'acp_trust'
 	// An agent added from, or updated to a newer version of, the ACP Registry — a command that will run here.

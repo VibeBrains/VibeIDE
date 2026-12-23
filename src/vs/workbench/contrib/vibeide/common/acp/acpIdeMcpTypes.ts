@@ -28,7 +28,10 @@ export interface IIdeMcpCall {
 
 /** What a window gets for a session: the entry to hand the agent in `session/new`, and the token to withdraw it with */
 export interface IIdeMcpIssued {
+	/** Session token: withdraws the session and names its pending calls; the server entry carries the stand-in, not this one */
 	readonly token: string;
+	/** Stand-in bearer given to the agent (and so to its Bash sandbox and orchestration): accepted by the server for the same session */
+	readonly standInToken: string;
 	readonly server: Extract<AcpMcpServer, { readonly type: 'http' }>;
 }
 

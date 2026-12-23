@@ -264,3 +264,116 @@ export function formatWaitDuration(seconds: number): string {
 	}
 	return `${Math.round(seconds / 86400)} сут`;
 }
+
+// ── Сбой хода внешнего агента ─────────────────────────────────────────────────
+// Гость (ACP-агент) сообщает о сбое провайдера своим текстом, а не нашими фактами вызова:
+// класс восстанавливается из текста теми же признаками, по которым мы судим свои вызовы.
+// Классы названы так, как их называет Hermes Agent в turn-end хуке: лимит, авторизация,
+// сервер, сеть; таймаут вынесен отдельно, чтобы его длительность читалась человеком
+// (по сводке 17.12.2026: Hermes Agent 1.0.5/1.0.6 — восстановление после сбоя и понятные таймауты).
+
+export type GuestFailureClass = 'rateLimit' | 'auth' | 'serverError' | 'network' | 'timeout' | 'unknown';
+
+/** Таймаут ответа: провайдер или шлюз не прислали ответ за отведённое время */
+const GUEST_TIMEOUT_FAILURE = /timed?\s*out|timeout|ETIMEDOUT|deadline exceeded|не ответил|истекло время ожидания|истёк таймаут|таймаут/i;
+
+/** Авторизация: ключ, план или баланс не пускают к модели */
+const GUEST_AUTH_FAILURE = /unauthori[sz]ed|invalid\s+(?:x-)?api[-_ ]?key|incorrect api key|authentication|permission denied|forbidden|invalid token|auth(?:entication)? required|access denied|quota|insufficient (?:balance|credits)|payment required|биллинг|баланс|ключ(?:а)? не принят|авторизац/i;
+
+/** Лимит запросов: провайдер просит сбавить темп */
+const GUEST_RATE_LIMIT_FAILURE = /rate[ -]?limit|too many requests|throttl|quota exceeded|превышен лимит|слишком много запросов/i;
+
+/** Сервер провайдера: 5xx или его словесный эквивалент */
+const GUEST_SERVER_FAILURE = /internal server error|bad gateway|service unavailable|gateway time-?out|server error|overloaded|upstream error|сбой сервера|сервер недоступен/i;
+
+/** Статус, названный в тексте ошибки: `(HTTP 429)`, `HTTP 503`, `status code 502`, голый 429 */
+const GUEST_STATUS = /(?:\(HTTP\s+|\bHTTP\s+|\bstatus(?:\s+code)?\s*[:=]?\s*|\bкод\s+)(?<status>[45]\d\d)\b|\b(?<bare429>429)\b/i;
+
+function statusFromGuestMessage(message: string): number | undefined {
+	const match = GUEST_STATUS.exec(message);
+	const raw = match?.groups?.['status'] ?? match?.groups?.['bare429'];
+	return raw === undefined ? undefined : Number(raw);
+}
+
+/** Сбой хода гостя: класс по тексту ошибки и статусу, если он пришёл отдельно */
+export function classifyGuestFailure(message: string, httpStatus?: number): GuestFailureClass {
+	const text = message.trim();
+	if (!text && httpStatus === undefined) {
+		return 'unknown';
+	}
+	const status = httpStatus ?? statusFromGuestMessage(text);
+	if (status === 408 || GUEST_TIMEOUT_FAILURE.test(text)) {
+		return 'timeout';
+	}
+	if (status === 429 || GUEST_RATE_LIMIT_FAILURE.test(text)) {
+		return 'rateLimit';
+	}
+	if (status === 401 || status === 402 || status === 403 || GUEST_AUTH_FAILURE.test(text)) {
+		return 'auth';
+	}
+	if (status !== undefined && status >= SERVER_ERROR_STATUSES.from && status <= SERVER_ERROR_STATUSES.to || GUEST_SERVER_FAILURE.test(text)) {
+		return 'serverError';
+	}
+	if (NETWORK_FAILURE.test(text)) {
+		return 'network';
+	}
+	return 'unknown';
+}
+
+/** Длительность ожидания, названная в тексте таймаута: `timed out after 30 s`, `timeout 120000ms`, `таймаут 2 мин` */
+const GUEST_TIMEOUT_DURATION = /(?:timed?\s*out|timeout|таймаут\p{L}*)[^0-9\n]{0,24}(?<value>\d+(?:\.\d+)?)\s*(?<unit>ms|мс|milliseconds?|s|sec(?:onds?)?|с|сек(?:унд\p{L}*)?|min(?:utes?)?|мин|m|h|hours?|ч)(?![a-zа-яё])/iu;
+
+const TIMEOUT_UNIT_MS: Readonly<Record<string, number>> = {
+	ms: 1, мс: 1, millisecond: 1, milliseconds: 1,
+	s: 1000, sec: 1000, secs: 1000, second: 1000, seconds: 1000, с: 1000, сек: 1000, секунда: 1000, секунд: 1000,
+	m: 60_000, min: 60_000, mins: 60_000, minute: 60_000, minutes: 60_000, мин: 60_000,
+	h: 3_600_000, hour: 3_600_000, hours: 3_600_000, ч: 3_600_000,
+};
+
+/** Сколько ждали ответа, если длительность названа в тексте ошибки */
+export function parseFailureTimeoutMs(message: string): number | undefined {
+	const match = GUEST_TIMEOUT_DURATION.exec(message);
+	if (!match?.groups) {
+		return undefined;
+	}
+	const value = Number(match.groups['value']);
+	const unit = TIMEOUT_UNIT_MS[match.groups['unit'].toLowerCase()];
+	if (!Number.isFinite(value) || value <= 0 || unit === undefined) {
+		return undefined;
+	}
+	return Math.round(value * unit);
+}
+
+/** Ожидание словами человека: миллисекунды до секунды, дальше секунды, минуты и часы без лишних нулей */
+export function formatTimeoutDuration(ms: number): string {
+	const totalMs = Math.max(0, Math.round(ms));
+	if (totalMs < 1000) {
+		return `${totalMs} мс`;
+	}
+	const totalSeconds = Math.round(totalMs / 1000);
+	const hours = Math.floor(totalSeconds / 3600);
+	const minutes = Math.floor((totalSeconds % 3600) / 60);
+	const seconds = totalSeconds % 60;
+	const parts: string[] = [];
+	if (hours > 0) { parts.push(`${hours} ч`); }
+	if (minutes > 0) { parts.push(`${minutes} мин`); }
+	if (seconds > 0) { parts.push(`${seconds} с`); }
+	return parts.join(' ');
+}
+
+/** После чего агент восстановился — словами для строки «восстановился после …» */
+export function guestFailureReason(failureClass: GuestFailureClass, timeoutMs?: number): string {
+	switch (failureClass) {
+		case 'rateLimit': return 'лимита запросов';
+		case 'auth': return 'отказа в авторизации';
+		case 'serverError': return 'сбоя сервера провайдера';
+		case 'network': return 'обрыва связи с провайдером';
+		case 'timeout': return timeoutMs === undefined ? 'таймаута ожидания' : `таймаута ожидания (${formatTimeoutDuration(timeoutMs)})`;
+		case 'unknown': return 'сбоя провайдера';
+	}
+}
+
+/** Сообщение человеку, когда следующий ход гостя после сбоя прошёл: «восстановился после X» */
+export function guestRecoveryMessage(failureClass: GuestFailureClass, timeoutMs?: number): string {
+	return `Внешний агент восстановился после ${guestFailureReason(failureClass, timeoutMs)}.`;
+}

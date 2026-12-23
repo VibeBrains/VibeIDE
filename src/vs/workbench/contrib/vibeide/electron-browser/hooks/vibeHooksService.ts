@@ -16,6 +16,7 @@ import { IWorkspaceTrustManagementService } from '../../../../../platform/worksp
 import { InstantiationType, registerSingleton } from '../../../../../platform/instantiation/common/extensions.js';
 import { localize } from '../../../../../nls.js';
 import { vibeLog } from '../../common/vibeLog.js';
+import type { GuestFailureClass } from '../../common/llmErrorRetry.js';
 import { hooksFor, parseHookConfig, VibeHookConfig, VibeHookEvent } from '../../common/hooks/hookConfig.js';
 import { decideHooks, VibeHookDecision, verdictOf } from '../../common/hooks/hookOutcome.js';
 import { IVibeHooksMain, IVibeHooksService, VIBE_HOOKS_CHANNEL, VibeHookPayload, VibeHooksConfigKeys } from '../../common/hooks/vibeHookTypes.js';
@@ -114,7 +115,7 @@ class VibeHooksService extends Disposable implements IVibeHooksService {
 		}
 	}
 
-	async run(event: VibeHookEvent, context: { toolName?: string; params?: { [name: string]: unknown }; mcpServerName?: string; changedFiles?: readonly string[]; pipeline?: string; step?: number; role?: string; model?: string; wave?: string; answer?: string }): Promise<VibeHookDecision> {
+	async run(event: VibeHookEvent, context: { toolName?: string; params?: { [name: string]: unknown }; mcpServerName?: string; changedFiles?: readonly string[]; pipeline?: string; step?: number; role?: string; model?: string; wave?: string; answer?: string; agentId?: string; failureClass?: GuestFailureClass; failureTimeoutMs?: number; recoveredAfter?: GuestFailureClass }): Promise<VibeHookDecision> {
 		try {
 			// Remembered before the enabled/trust checks below, and before we know whether any hook
 			// matches: a trail with holes in it is worse than no trail, because a rule written
@@ -172,6 +173,10 @@ class VibeHooksService extends Disposable implements IVibeHooksService {
 				wave: context.wave,
 				// Truncated deliberately — see the field's note in `VibeHookPayload`.
 				answer: context.answer === undefined ? undefined : context.answer.slice(0, PIPELINE_ANSWER_LIMIT),
+				agentId: context.agentId,
+				failureClass: context.failureClass,
+				failureTimeoutMs: context.failureTimeoutMs,
+				recoveredAfter: context.recoveredAfter,
 			};
 
 			// Sequential on purpose: hooks of one event are a chain the project wrote in order,

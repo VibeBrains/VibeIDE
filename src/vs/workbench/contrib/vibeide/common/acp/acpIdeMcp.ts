@@ -25,6 +25,8 @@ export const IDE_TOOL_OPEN_FILE = 'vibe_open_file';
 export const IDE_TOOL_PROBLEMS = 'vibe_problems';
 /** The name is VibeIDEA's: the shared rule `watch-media` names it for an agent that reaches the editor through MCP */
 export const IDE_TOOL_WATCH_MEDIA = 'vibe_watch_media';
+/** Навыки проекта из `.vibe/skills/`, опубликованные гостю тем же MCP-сервером (Skills from MCP, по сводке 19.12.2026) */
+export const IDE_TOOL_SKILLS = 'vibe_skills';
 
 /**
  * Revisions of the protocol we answer to, newest first
@@ -40,6 +42,9 @@ export const IDE_MCP_MAX_TABS = 50;
 
 /** Problems named in an answer: a file with more has a broken parse, and the first two hundred show where */
 export const IDE_MCP_MAX_PROBLEMS = 200;
+
+/** Сколько знаков текста навыка отдаётся гостю: дальше это уже не инструкция, а простыня */
+export const IDE_MCP_SKILL_BODY_MAX_CHARS = 20_000;
 
 /** How long of a line the problem quotes */
 const PROBLEM_LINE_CHARS = 200;
@@ -108,6 +113,18 @@ export const IDE_MCP_TOOLS: readonly IIdeMcpTool[] = [
 			required: ['source'],
 		},
 		timeoutMs: IDE_MCP_WATCH_TIMEOUT_MS,
+	},
+	{
+		name: IDE_TOOL_SKILLS,
+		title: 'Навыки проекта',
+		description: 'Навыки из .vibe/skills/, которые человек подтвердил для агента: без аргумента — список с краткими описаниями, ' +
+			'с id — полный текст навыка. Навык — это инструкция проекта к задаче (как проверять, как оформлять, чем пользоваться): ' +
+			'сначала посмотрите список и возьмите подходящий, вместо того чтобы придумывать порядок действий самому. ' +
+			'Скрытые до подтверждения навыки в список не попадают, и их имён в ответе нет.',
+		inputSchema: {
+			type: 'object',
+			properties: { id: { type: 'string', description: 'Необязательно. Идентификатор навыка из списка; без него — только список' } },
+		},
 	},
 ];
 
@@ -316,4 +333,49 @@ export function formatProblems(outcome: IdeProblemsOutcome): string {
 			return [`Проблемы файла ${outcome.path}:`, ...rows, ...(more > 0 ? [`... и ещё ${more}`] : [])].join('\n');
 		}
 	}
+}
+
+
+/** Навык, каким его видит гость: тело уже прочитано библиотекой, доступность решена тем же гейтом, что у своей модели */
+export interface IIdeSkillEntry {
+	readonly id: string;
+	readonly title: string;
+	readonly description: string;
+	readonly body: string;
+	readonly available: boolean;
+}
+
+export interface IIdeSkillsOutcome {
+	readonly skills: readonly IIdeSkillEntry[];
+	/** Запрошенный навык; без него ответ — список доступных */
+	readonly requested?: string;
+}
+
+/** Ответ `vibe_skills`: список доступных навыков или полный текст одного; недоступные не называются по имени */
+export function formatSkills(outcome: IIdeSkillsOutcome, maxChars: number = IDE_MCP_SKILL_BODY_MAX_CHARS): string {
+	const available = outcome.skills.filter(skill => skill.available);
+	const requested = outcome.requested?.trim();
+	if (requested) {
+		const skill = outcome.skills.find(candidate => candidate.id === requested);
+		if (!skill) {
+			return `Навык «${requested}» не найден в .vibe/skills/.`;
+		}
+		if (!skill.available) {
+			return `Навык «${requested}» ещё не подтверждён человеком в IDE и агенту недоступен.`;
+		}
+		const body = skill.body;
+		const cut = body.length > maxChars;
+		const head = `Навык: ${skill.title || skill.id} (${skill.id})${skill.description ? ` — ${skill.description}` : ''}`;
+		const text = cut ? `${body.slice(0, maxChars)}\n... (текст обрезан: первые ${maxChars} из ${body.length} знаков)` : body;
+		return `${head}\n\n${text}`;
+	}
+	const hidden = outcome.skills.length - available.length;
+	if (available.length === 0) {
+		return hidden > 0
+			? `В .vibe/skills/ нет доступных агенту навыков: ${hidden} ждут подтверждения человеком в IDE.`
+			: 'В .vibe/skills/ нет навыков для агента.';
+	}
+	const rows = available.map(skill => `${skill.id}${skill.title && skill.title !== skill.id ? ` — ${skill.title}` : ''}${skill.description ? `: ${skill.description}` : ''}`);
+	const hiddenNote = hidden > 0 ? `\nСкрыто до подтверждения в IDE: ${hidden}.` : '';
+	return [`Навыки проекта (.vibe/skills/):`, ...rows, hiddenNote.trimStart()].filter(line => line.length > 0).join('\n');
 }

@@ -33,13 +33,16 @@ import { ACP_IDE_TOOLS_KEY } from '../../common/acp/acpRegistryConfiguration.js'
 import {
 	IDE_TOOL_OPEN_FILE,
 	IDE_TOOL_PROBLEMS,
+	IDE_TOOL_SKILLS,
 	IDE_TOOL_WATCH_MEDIA,
 	IIdeEditorFacts,
 	IIdeMcpToolResult,
 	IIdeProblem,
+	IIdeSkillEntry,
 	IdeProblemsOutcome,
 	formatOpenFile,
 	formatProblems,
+	formatSkills,
 } from '../../common/acp/acpIdeMcp.js';
 import { IIdeMcpCall, IIdeMcpIssued, IVibeAcpIdeMcpMain, VIBE_ACP_IDE_MCP_CHANNEL } from '../../common/acp/acpIdeMcpTypes.js';
 import { JsonValue } from '../../common/acp/acpProtocol.js';
@@ -47,6 +50,7 @@ import { IVibeAcpIdeMcpService } from '../../common/acp/vibeAcpIdeMcpService.js'
 import { ISecretDetectionService } from '../../common/secretDetectionService.js';
 import { IVibeWatchMediaService } from '../../common/video/vibeWatchMediaService.js';
 import { isRemoteVideoInput } from '../../common/video/vibeVideoTools.js';
+import { IVibeSkillsLibraryService } from '../../common/vibeSkillsLibraryService.js';
 import { vibeLog } from '../../common/vibeLog.js';
 
 export class VibeAcpIdeMcpService extends Disposable implements IVibeAcpIdeMcpService {
@@ -67,6 +71,7 @@ export class VibeAcpIdeMcpService extends Disposable implements IVibeAcpIdeMcpSe
 		@IVibeIgnoreService private readonly _ignore: IVibeIgnoreService,
 		@ISecretDetectionService private readonly _secrets: ISecretDetectionService,
 		@IVibeWatchMediaService private readonly _watchMedia: IVibeWatchMediaService,
+		@IVibeSkillsLibraryService private readonly _skills: IVibeSkillsLibraryService,
 	) {
 		super();
 		this._main = ProxyChannel.toService<IVibeAcpIdeMcpMain>(mainProcessService.getChannel(VIBE_ACP_IDE_MCP_CHANNEL));
@@ -108,6 +113,8 @@ export class VibeAcpIdeMcpService extends Disposable implements IVibeAcpIdeMcpSe
 				return { text: redact(formatProblems(this._problems(typeof args['path'] === 'string' ? args['path'] : undefined))) };
 			case IDE_TOOL_WATCH_MEDIA:
 				return this._watch(args, redact);
+			case IDE_TOOL_SKILLS:
+				return this._skillsTool(args, redact);
 			default:
 				return { text: `Неизвестный инструмент: ${tool}`, isError: true };
 		}
@@ -137,6 +144,22 @@ export class VibeAcpIdeMcpService extends Disposable implements IVibeAcpIdeMcpSe
 			// The engine words its refusals for the person and for the agent alike: they are the answer, not a fault of the editor
 			return { text: err instanceof Error ? err.message : String(err), isError: true };
 		}
+	}
+
+	/**
+	 * Навыки проекта для гостя: тот же список и тот же гейт подтверждения, что у своей модели
+	 * (`isSkillAvailableToModel`); текст уходит через маску секретов, как и остальные ответы редактора
+	 */
+	private async _skillsTool(args: Record<string, JsonValue>, redact: (text: string) => string): Promise<IIdeMcpToolResult> {
+		const requested = typeof args['id'] === 'string' && args['id'].trim() ? args['id'].trim() : undefined;
+		const skills: IIdeSkillEntry[] = (await this._skills.getSkills()).map(skill => ({
+			id: skill.skillId,
+			title: skill.title || skill.skillId,
+			description: skill.description,
+			body: skill.body,
+			available: this._skills.isSkillAvailableToModel(skill),
+		}));
+		return { text: redact(formatSkills({ skills, ...(requested ? { requested } : {}) })) };
 	}
 
 	private _editorFacts(): IIdeEditorFacts {

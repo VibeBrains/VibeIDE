@@ -19,6 +19,7 @@
  */
 
 import { AuditEvent } from '../auditLogService.js';
+import type { GuestFailureClass } from '../llmErrorRetry.js';
 import { redactStreamForAudit } from '../commandsAuditPrivacy.js';
 import { AcpCompactionStatus, AcpNoticeSeverity, AcpReconnectMode, AcpToolStatus, IAcpDiff } from './acpProtocol.js';
 import { AcpGrant, AcpPermissionMode } from './acpPermissionPolicy.js';
@@ -288,6 +289,33 @@ export function permissionOutcomeOf(optionKind: string | undefined): AcpPermissi
 		return 'rejected';
 	}
 	return 'selected';
+}
+
+/** Сбой хода гостя у провайдера и восстановление после него: класс причины важнее сырой строки ошибки */
+export type AcpTurnOutcome = 'failed' | 'recovered';
+
+export interface IAcpTurnAuditInput extends IAcpAuditScope {
+	readonly outcome: AcpTurnOutcome;
+	readonly failureClass?: GuestFailureClass;
+	readonly timeoutMs?: number;
+	readonly error?: string;
+}
+
+export function buildAcpTurnAudit(input: IAcpTurnAuditInput, ts: number): AuditEvent {
+	return {
+		ts,
+		actor: 'guest',
+		actorId: input.agentId,
+		action: 'acp_turn',
+		traceId: input.sessionId,
+		ok: input.outcome === 'recovered',
+		meta: {
+			outcome: input.outcome,
+			...(input.failureClass ? { failureClass: input.failureClass } : {}),
+			...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+			...(input.error ? { error: capText(input.error) } : {}),
+		},
+	};
 }
 
 /** Живое уведомление гостя: fire-and-forget по протоколу, поэтому записывается как факт, без ok/not-ok */

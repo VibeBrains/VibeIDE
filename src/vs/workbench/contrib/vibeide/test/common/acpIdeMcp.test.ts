@@ -14,11 +14,13 @@ import {
 	IDE_MCP_WINDOW_ANSWER_TIMEOUT_MS,
 	IDE_TOOL_OPEN_FILE,
 	IDE_TOOL_PROBLEMS,
+	IDE_TOOL_SKILLS,
 	IDE_TOOL_WATCH_MEDIA,
 	IIdeMcpToolResult,
 	IdeMcpToolCaller,
 	formatOpenFile,
 	formatProblems,
+	formatSkills,
 	handleIdeMcpBody,
 	ideMcpToolTimeoutMs,
 } from '../../common/acp/acpIdeMcp.js';
@@ -52,7 +54,7 @@ suite('acpIdeMcp', () => {
 		test('список инструментов — в фиксированном порядке, с описанием и схемой', async () => {
 			const reply = await handleIdeMcpBody(rpc('tools/list'), answer(''));
 			const tools = resultOf(reply)['tools'] as { name: string; description: string; inputSchema: JsonValue }[];
-			assert.deepStrictEqual(tools.map(tool => tool.name), [IDE_TOOL_OPEN_FILE, IDE_TOOL_PROBLEMS, IDE_TOOL_WATCH_MEDIA]);
+			assert.deepStrictEqual(tools.map(tool => tool.name), [IDE_TOOL_OPEN_FILE, IDE_TOOL_PROBLEMS, IDE_TOOL_WATCH_MEDIA, IDE_TOOL_SKILLS]);
 			assert.ok(tools.every(tool => tool.description.length > 0 && (tool.inputSchema as { type: string }).type === 'object'));
 			assert.strictEqual(IDE_MCP_TOOLS.length, tools.length);
 		});
@@ -79,8 +81,8 @@ suite('acpIdeMcp', () => {
 
 		test('разбор записи занимает минуты, остальные инструменты окно обязано закрыть за секунды', () => {
 			assert.deepStrictEqual(
-				[IDE_TOOL_OPEN_FILE, IDE_TOOL_PROBLEMS, IDE_TOOL_WATCH_MEDIA, 'неизвестный'].map(ideMcpToolTimeoutMs),
-				[IDE_MCP_WINDOW_ANSWER_TIMEOUT_MS, IDE_MCP_WINDOW_ANSWER_TIMEOUT_MS, IDE_MCP_WATCH_TIMEOUT_MS, IDE_MCP_WINDOW_ANSWER_TIMEOUT_MS]);
+				[IDE_TOOL_OPEN_FILE, IDE_TOOL_PROBLEMS, IDE_TOOL_WATCH_MEDIA, IDE_TOOL_SKILLS, 'неизвестный'].map(ideMcpToolTimeoutMs),
+				[IDE_MCP_WINDOW_ANSWER_TIMEOUT_MS, IDE_MCP_WINDOW_ANSWER_TIMEOUT_MS, IDE_MCP_WATCH_TIMEOUT_MS, IDE_MCP_WINDOW_ANSWER_TIMEOUT_MS, IDE_MCP_WINDOW_ANSWER_TIMEOUT_MS]);
 			assert.ok(IDE_MCP_WATCH_TIMEOUT_MS > IDE_MCP_WINDOW_ANSWER_TIMEOUT_MS);
 		});
 
@@ -89,6 +91,14 @@ suite('acpIdeMcp', () => {
 			assert.deepStrictEqual(
 				{ name: tool?.name, required: (tool?.inputSchema as { required: string[] }).required, fields: Object.keys((tool?.inputSchema as { properties: object }).properties) },
 				{ name: 'vibe_watch_media', required: ['source'], fields: ['source', 'question'] });
+		});
+
+		test('схема навыков: необязательный id, других полей нет', () => {
+			const tool = IDE_MCP_TOOLS.find(candidate => candidate.name === IDE_TOOL_SKILLS);
+			const schema = tool?.inputSchema as { required?: string[]; properties: object };
+			assert.deepStrictEqual(
+				{ name: tool?.name, required: schema.required, fields: Object.keys(schema.properties) },
+				{ name: 'vibe_skills', required: undefined, fields: ['id'] });
 		});
 
 		test('отказ инструмента виден агенту как isError, а не как успех', async () => {
@@ -147,6 +157,38 @@ suite('acpIdeMcp', () => {
 			const many = formatOpenFile({ otherTabs: Array.from({ length: IDE_MCP_MAX_TABS + 2 }, (_, i) => `/app/f${i}.ts`) }, 1000, redact);
 			assert.deepStrictEqual([none, many.includes(`/app/f${IDE_MCP_MAX_TABS}.ts`), many.includes('... и ещё 2')], [
 				'В редакторе не открыт ни один файл.\n\nДругих открытых вкладок нет.', false, true]);
+		});
+	});
+
+	suite('ответ vibe_skills', () => {
+		const skill = (id: string, available: boolean, body = `тело ${id}`) => ({ id, title: `Навык ${id}`, description: `про ${id}`, body, available });
+
+		test('список: только подтверждённые человеком навыки, скрытые не называются по имени', () => {
+			const text = formatSkills({ skills: [skill('review', true), skill('draft', false), skill('tests', true)] });
+			assert.deepStrictEqual([text.includes('review'), text.includes('tests'), text.includes('draft'), text.includes('Скрыто до подтверждения в IDE: 1')], [true, true, false, true]);
+			assert.ok(text.split('\n')[0] === 'Навыки проекта (.vibe/skills/):');
+		});
+
+		test('запрошенный навык отдаётся полным текстом, длинный — обрезается с пометкой', () => {
+			const full = formatSkills({ skills: [skill('review', true, 'шаг 1\nшаг 2')], requested: 'review' });
+			const cut = formatSkills({ skills: [skill('review', true, 'x'.repeat(30))], requested: 'review' }, 10);
+			assert.deepStrictEqual(
+				[full.startsWith('Навык: Навык review (review) — про review\n\nшаг 1\nшаг 2'), cut.includes('... (текст обрезан: первые 10 из 30 знаков)'), cut.includes('x'.repeat(11))],
+				[true, true, false]);
+		});
+
+		test('недоступный и неизвестный навык не раскрывают тело и описание', () => {
+			const hidden = formatSkills({ skills: [skill('draft', false, 'секретный текст')], requested: 'draft' });
+			const unknown = formatSkills({ skills: [skill('draft', false, 'секретный текст')], requested: 'nope' });
+			assert.deepStrictEqual(
+				[hidden, unknown, hidden.includes('секретный текст'), unknown.includes('draft')],
+				['Навык «draft» ещё не подтверждён человеком в IDE и агенту недоступен.', 'Навык «nope» не найден в .vibe/skills/.', false, false]);
+		});
+
+		test('пустая библиотека и библиотека из одних неподтверждённых различимы', () => {
+			assert.deepStrictEqual(
+				[formatSkills({ skills: [] }), formatSkills({ skills: [skill('draft', false)] })],
+				['В .vibe/skills/ нет навыков для агента.', 'В .vibe/skills/ нет доступных агенту навыков: 1 ждут подтверждения человеком в IDE.']);
 		});
 	});
 

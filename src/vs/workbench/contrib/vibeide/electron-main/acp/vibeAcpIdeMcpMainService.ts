@@ -6,7 +6,7 @@
 import type * as http from 'http';
 import { randomBytes } from 'crypto';
 import { Sequencer } from '../../../../../base/common/async.js';
-import { isLoopbackHost, isRemoteLoopback, secretEquals } from '../../../../../base/common/loopbackAdmission.js';
+import { isLoopbackHost, isRemoteLoopback } from '../../../../../base/common/loopbackAdmission.js';
 import { Emitter, Event } from '../../../../../base/common/event.js';
 import { Disposable } from '../../../../../base/common/lifecycle.js';
 import { generateUuid } from '../../../../../base/common/uuid.js';
@@ -14,14 +14,10 @@ import { IWindowsMainService } from '../../../../../platform/windows/electron-ma
 import { vibeLog } from '../../common/vibeLog.js';
 import { IDE_MCP_MAX_BODY_BYTES, IDE_MCP_SERVER_NAME, IIdeMcpToolResult, handleIdeMcpBody, ideMcpToolTimeoutMs } from '../../common/acp/acpIdeMcp.js';
 import { IIdeMcpCall, IIdeMcpIssued, IVibeAcpIdeMcpMain } from '../../common/acp/acpIdeMcpTypes.js';
+import { IdeMcpTokenRegistry, IIdeMcpTokenOwner } from '../../common/acp/acpIdeMcpTokens.js';
 
 /** The path the agent connects to */
 const MCP_PATH = '/mcp';
-
-interface ITokenOwner {
-	readonly windowId: number;
-	readonly instanceId: string;
-}
 
 interface IPendingCall {
 	readonly resolve: (result: IIdeMcpToolResult) => void;
@@ -34,6 +30,8 @@ interface IPendingCall {
  *
  * It lives in the main process because the agent processes do: one listener per application. Every agent session gets
  * a token of its own, bound to the window that started it; the listener answers a call by asking exactly that window
+ * The agent is handed a stand-in token, accepted for the same session; a Bash sandbox or orchestration that copies it
+ * therefore does not hold the session token itself (`IdeMcpTokenRegistry`)
  * Binding is `127.0.0.1` and nothing else, and a request must pass the same loopback and `Host` checks as the rest
  * of the local listeners: the editor's open file is not for the network or for a page that points its domain here
  */
@@ -44,7 +42,7 @@ export class VibeAcpIdeMcpMainService extends Disposable implements IVibeAcpIdeM
 
 	private _server: http.Server | undefined;
 	private _port: number | undefined;
-	private readonly _tokens = new Map<string, ITokenOwner>();
+	private readonly _tokens = new IdeMcpTokenRegistry();
 	private readonly _pending = new Map<string, IPendingCall>();
 	/** Windows ask for tokens at the same time; opening and closing the listener must not race for the port */
 	private readonly _listenerChanges = new Sequencer();
@@ -57,23 +55,26 @@ export class VibeAcpIdeMcpMainService extends Disposable implements IVibeAcpIdeM
 
 	async issue(windowId: number, instanceId: string): Promise<IIdeMcpIssued> {
 		const port = await this._listenerChanges.queue(() => this._ensureListening());
-		// 256 bits, url-safe: a guess is not a threat worth modelling
-		const token = randomBytes(32).toString('base64url');
-		this._tokens.set(token, { windowId, instanceId });
+		// 256 bits, url-safe: a guess is not a threat worth modelling; the stand-in is drawn from the same bytes
+		const entry = this._tokens.issue({ windowId, instanceId }, () => randomBytes(32).toString('base64url'));
 		return {
-			token,
+			token: entry.token,
+			standInToken: entry.standInToken,
 			server: {
 				type: 'http',
 				name: IDE_MCP_SERVER_NAME,
 				url: `http://127.0.0.1:${port}${MCP_PATH}`,
-				headers: [{ name: 'Authorization', value: `Bearer ${token}` }],
+				// The agent learns the stand-in; the session token stays in this process
+				headers: [{ name: 'Authorization', value: `Bearer ${entry.standInToken}` }],
 			},
 		};
 	}
 
 	async revoke(token: string): Promise<void> {
-		if (!this._tokens.delete(token)) { return; }
-		this._releasePending(entry => entry.token === token, 'Сессия агента закончилась');
+		// Withdrawing by either name ends the session: its stand-in stops working with it
+		const revoked = this._tokens.revoke(token);
+		if (!revoked) { return; }
+		this._releasePending(entry => entry.token === revoked.token, 'Сессия агента закончилась');
 		await this._listenerChanges.queue(() => this._closeWhenUnused());
 	}
 
@@ -86,10 +87,7 @@ export class VibeAcpIdeMcpMainService extends Disposable implements IVibeAcpIdeM
 	}
 
 	private _retireWindow(windowId: number): void {
-		const gone = [...this._tokens].filter(([, owner]) => owner.windowId === windowId).map(([token]) => token);
-		for (const token of gone) {
-			this._tokens.delete(token);
-		}
+		const gone = this._tokens.revokeWindow(windowId).map(entry => entry.token);
 		this._releasePending(entry => gone.includes(entry.token), 'Окно IDE закрыто');
 		void this._listenerChanges.queue(() => this._closeWhenUnused());
 	}
@@ -138,17 +136,9 @@ export class VibeAcpIdeMcpMainService extends Disposable implements IVibeAcpIdeM
 		}
 	}
 
-	/** The owner of the token the request carries, or `undefined`; every token is compared, so the time does not tell which one was close */
-	private _ownerOf(authorization: string | undefined): { readonly token: string; readonly owner: ITokenOwner } | undefined {
-		const prefix = 'bearer ';
-		const header = authorization ?? '';
-		if (header.slice(0, prefix.length).toLowerCase() !== prefix) { return undefined; }
-		const given = header.slice(prefix.length).trim();
-		let found: { readonly token: string; readonly owner: ITokenOwner } | undefined;
-		for (const [token, owner] of this._tokens) {
-			if (secretEquals(given, token)) { found = { token, owner }; }
-		}
-		return found;
+	/** The owner of the token the request carries (session token or its stand-in), or `undefined` */
+	private _ownerOf(authorization: string | undefined) {
+		return this._tokens.resolve(authorization);
 	}
 
 	private async _handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -189,7 +179,7 @@ export class VibeAcpIdeMcpMainService extends Disposable implements IVibeAcpIdeM
 		res.end(JSON.stringify(reply.body));
 	}
 
-	private _callWindow(token: string, owner: ITokenOwner, tool: string, args: IIdeMcpCall['args']): Promise<IIdeMcpToolResult> {
+	private _callWindow(token: string, owner: IIdeMcpTokenOwner, tool: string, args: IIdeMcpCall['args']): Promise<IIdeMcpToolResult> {
 		const callId = generateUuid();
 		const timeoutMs = ideMcpToolTimeoutMs(tool);
 		return new Promise<IIdeMcpToolResult>(resolve => {
