@@ -52,10 +52,11 @@ import { isLocalAddress, runsLocallyOf } from '../common/isLocalProvider.js';
 import { mergeModelRoutes, MODEL_ROUTES_SETTING, ModelRoutes, normalizeModelRoutes, ROUTES_LAYER_ORDER, RoutesSource } from '../common/modelRouteKeys.js';
 import { parseEnvFile } from '../common/vibeEnvFile.js';
 import { DEFAULT_PRICE_CHANGE_SOON_DAYS, effectiveCost, nextPriceChangeMoment, parseTimeOfDay, PriceTimeOfDay, priceChangeStatus } from '../common/modelPriceSchedule.js';
-import { VIBE_CONFIG_PROVIDERS_CACHE_KEY } from '../common/storageKeys.js';
+import { PRICE_CHANGE_WARNING_KEY, VIBE_CONFIG_PROVIDERS_CACHE_KEY } from '../common/storageKeys.js';
 import { reprobeDelayMs } from '../common/providerReprobeDelay.js';
 import { ILifecycleService, LifecyclePhase } from '../../../services/lifecycle/common/lifecycle.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../common/contributions.js';
+import { IVibeSpendLedgerService } from './vibeSpendLedgerService.js';
 
 const TOOL_FORMAT_MAP: Record<string, 'openai-style' | 'anthropic-style' | 'gemini-style' | undefined> = {
 	openai: 'openai-style', anthropic: 'anthropic-style', gemini: 'gemini-style', none: undefined,
@@ -417,7 +418,7 @@ export interface IVibeDynamicProvidersService {
 
 const EMPTY_STATE: VibeDynamicProvidersState = { fileExists: false, providers: [], warnings: [] };
 
-class VibeDynamicProvidersService extends Disposable implements IVibeDynamicProvidersService {
+export class VibeDynamicProvidersService extends Disposable implements IVibeDynamicProvidersService {
 	declare readonly _serviceBrand: undefined;
 
 	private readonly _onDidChange = this._register(new Emitter<void>());
@@ -457,9 +458,6 @@ class VibeDynamicProvidersService extends Disposable implements IVibeDynamicProv
 	/** Config Guard findings from the last reload — surfaced by the diagnostic command. */
 	private _lastGuardFindings: readonly ConfigGuardFinding[] = [];
 
-	/** Dedupe for the «price changes soon» warning: one notification per distinct set. */
-	private _lastPriceWarningSig = '';
-
 	private readonly _priceChangeTimer = this._register(new MutableDisposable());
 
 	/** Armed while a probed provider found no server — see `UNREACHABLE_REPROBE_MS` */
@@ -475,6 +473,7 @@ class VibeDynamicProvidersService extends Disposable implements IVibeDynamicProv
 		@INotificationService private readonly _notificationService: INotificationService,
 		@IStorageService private readonly _storageService: IStorageService,
 		@IPathService private readonly _pathService: IPathService,
+		@IVibeSpendLedgerService private readonly _spendLedgerService: IVibeSpendLedgerService,
 	) {
 		super();
 		// Cache-first startup: apply the last merged entry set SYNCHRONOUSLY so config providers are
@@ -813,13 +812,29 @@ class VibeDynamicProvidersService extends Disposable implements IVibeDynamicProv
 	 * what keeps the promise honest — a rate that flips at midnight would otherwise stay stale until
 	 * the window happened to be restarted, and the spend report would quietly under-count for as
 	 * long as the session lasted.
+	 *
+	 * The warning speaks only about providers the person can pay for: one with a resolvable key, or
+	 * whose model actually sent requests in the last 30 days. The shown set is remembered in profile
+	 * storage, so the same announcement does not repeat on the next window launch.
 	 */
 	private _watchPriceSchedules(entries: readonly VibeProviderEntry[], warnings: readonly string[]): void {
 		const now = Date.now();
 		const configuredDays = this._configurationService.getValue<number>('vibeide.providers.priceChangeWarningDays');
 		const soonDays = typeof configuredDays === 'number' && configuredDays >= 0 ? Math.floor(configuredDays) : DEFAULT_PRICE_CHANGE_SOON_DAYS;
+		const warningEnabled = soonDays > 0;
+		const hasKey = new Map<string, boolean>();
+		const usedInWindow = new Set<string>();
+		if (warningEnabled) {
+			for (const entry of entries) {
+				hasKey.set(entry.id, this._hasProviderKey(entry));
+			}
+			for (const spend of this._spendLedgerService.window(30)) {
+				usedInWindow.add(`${spend.providerId}/${spend.modelId}`);
+			}
+		}
 		const schedules: { validUntil?: string; costAfter?: VibeProviderModelCost }[] = [];
 		const dueSoon: string[] = [];
+		const signatureParts: string[] = [];
 		for (const entry of entries) {
 			for (const model of entry.models?.static ?? []) {
 				if (!model.costAfter) {
@@ -828,21 +843,31 @@ class VibeDynamicProvidersService extends Disposable implements IVibeDynamicProv
 				schedules.push({ validUntil: model.costValidUntil, costAfter: model.costAfter });
 				const status = priceChangeStatus(model.cost, model.costValidUntil, model.costAfter, now, model.costNote, soonDays);
 				if (status?.severity === 'soon') {
+					if (!warningEnabled) {
+						continue;
+					}
+					const providerId = builtinProviderIdOf(entry.id) ?? entry.id;
+					const used = usedInWindow.has(`${entry.id}/${model.id}`) || usedInWindow.has(`${providerId}/${model.id}`);
+					if (!hasKey.get(entry.id) && !used) {
+						continue;
+					}
 					const factor = status.inputMultiplier;
 					// The multiplier is the part that decides whether this is worth acting on, so it
 					// leads when we know it. «×10 через 2 дн.» reads at a glance; a bare date does not.
 					const scale = factor && factor > 1 ? ` (дороже в ${Math.round(factor * 10) / 10} раза)` : '';
 					dueSoon.push(`${entry.id}/${model.id} — через ${status.daysLeft} дн.${scale}`);
+					signatureParts.push(`${entry.id}/${model.id}:${status.inputMultiplier ?? ''}:${status.outputMultiplier ?? ''}`);
 				}
 			}
 		}
 
-		const signature = dueSoon.join('|');
-		if (dueSoon.length > 0 && signature !== this._lastPriceWarningSig) {
-			this._lastPriceWarningSig = signature;
-			this._notificationService.warn(`Скоро меняется цена: ${dueSoon.join('; ')}. Проверьте файлы .vibe/providers/.`);
+		const signature = signatureParts.sort().join('|');
+		const shownSignature = this._storageService.get(PRICE_CHANGE_WARNING_KEY, StorageScope.PROFILE) ?? '';
+		if (dueSoon.length > 0 && signature !== shownSignature) {
+			this._storageService.store(PRICE_CHANGE_WARNING_KEY, signature, StorageScope.PROFILE, StorageTarget.MACHINE);
+			this._notificationService.info(`Скоро меняется цена: ${dueSoon.join('; ')}.`);
 		} else if (dueSoon.length === 0) {
-			this._lastPriceWarningSig = '';
+			this._storageService.remove(PRICE_CHANGE_WARNING_KEY, StorageScope.PROFILE);
 		}
 
 		this._priceChangeTimer.clear();
@@ -857,6 +882,26 @@ class VibeDynamicProvidersService extends Disposable implements IVibeDynamicProv
 		// list at midnight, and a user whose file has a typo would stop being told about it.
 		const handle = setTimeout(() => this._applyEntries(entries, [...warnings], /*fromCache*/ false), delay);
 		this._priceChangeTimer.value = toDisposable(() => clearTimeout(handle));
+	}
+
+	/** Whether the entry has a key the window or main process can resolve: card, apiKeyRef, .vibe/.env, OS env, or a patched built-in's slot. */
+	private _hasProviderKey(entry: VibeProviderEntry): boolean {
+		if (resolveProviderKey(this._keyCandidatesOf({ id: entry.id, entry })).source !== 'none') {
+			return true;
+		}
+		const ownBuiltin = builtinProviderIdOf(entry.id);
+		const builtinId = ownBuiltin ?? builtinProviderIdOf(entry.extends ?? entry.id);
+		if (builtinId && builtinId !== entry.id && resolveProviderKey(this._keyCandidatesOf({ id: builtinId, entry })).source !== 'none') {
+			return true;
+		}
+		if (!builtinId) {
+			return false;
+		}
+		if (this._settingsService.state.settingsOfProvider[builtinId]?.apiKey?.trim()) {
+			return true;
+		}
+		const envVar = apiKeyEnvVarOfProvider[builtinId as keyof typeof apiKeyEnvVarOfProvider];
+		return !!envVar && this._settingsService.getEnvApiKeyProviderIds().has(builtinId);
 	}
 
 	/**

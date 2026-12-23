@@ -52,3 +52,7 @@ export const LEGACY_OPENCODE_GO_NOTICE_KEY = 'vibeide.migration.openCodeGoNotice
 
 // Свёрнутость блока «Свои провайдеры» в настройках: булево значение, `true` — свёрнут; запоминается между запусками.
 export const CUSTOM_PROVIDERS_COLLAPSED_KEY = 'vibeide.settings.customProvidersCollapsed';
+
+// Показанный набор моделей со скорым подорожанием: подпись «провайдер/модель: коэффициенты» в хранилище профиля.
+// Один и тот же набор показывается один раз и между запусками окна; опустевший набор ключ удаляет.
+export const PRICE_CHANGE_WARNING_KEY = 'vibeide.providers.priceChangeWarning';
