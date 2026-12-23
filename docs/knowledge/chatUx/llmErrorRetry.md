@@ -276,3 +276,15 @@
 **Суть.** Для чата `ModelDropdown` получает `showWarning={false}`, а `ContextChipsBar` сам вычисляет состояние `isFeatureNameDisabled('Chat', …)` и рисует `WarningBox` сразу после метки модели. Клик по-прежнему открывает настройки. Остальные функции используют прежнее предупреждение рядом со своим списком моделей.
 
 **Применение.** Не возвращать общее предупреждение в панель выбора: это снова свяжет ошибку с «Автовыбором», а не с фактической моделью. Метка внешнего ACP-агента это предупреждение не получает.
+
+## [решение] Класс сбоя гостя ACP и составная длительность таймаута (23.12.2026)
+
+**Контекст:** внешний агент по ACP — отдельный процесс, и его сбой провайдера проходил мимо классификации собственных вызовов в `llmErrorRetry.ts`. Нужны класс сбоя хода гостя и сообщение о восстановлении.
+
+**Суть:**
+- В `common/llmErrorRetry.ts` добавлены `GuestFailureClass` (`rateLimit`, `auth`, `serverError`, `network`, `timeout`, `unknown`), `classifyGuestFailure`, `parseFailureTimeoutMs`, `formatTimeoutDuration`, `guestFailureReason` и `guestRecoveryMessage` («Внешний агент восстановился после …»).
+- `browser/acp/vibeAcpSessionsService.ts`: сбой хода сохраняет класс и ожидание; следующий удачный ход пишет в ленту «восстановился после …», в аудит — `acp_turn` (`outcome`, `failureClass`, `timeoutMs`, `error`), в `turnEnd`-хук — `agentId`, `failureClass`, `failureTimeoutMs`, `recoveredAfter`. Проводка хука — `common/hooks/vibeHookTypes.ts`, `electron-browser/hooks/vibeHooksService.ts`; аудит — `common/acp/acpAudit.ts`, `common/auditLogService.ts`. В `.vibe-defaults/hooks.json` выключенный пример `turnEnd` печатает сбой и восстановление.
+- **Грабля:** составная длительность в тексте таймаута гостя суммировалась неверно — «1 min 30 s» читалось как 60 с. Исправлено (e2218505b4f): длительность суммируется по частям.
+- Тесты: `test/common/llmErrorRetry.test.ts` (классы, таймауты, сообщения), `test/common/acpAudit.test.ts`, `test/browser/vibeAcpSessionsFailure.test.ts` (429, таймаут «1 мин 30 с», auth, хуки, аудит, лента).
+
+**Применение:** таймаут гостя разбирать через `parseFailureTimeoutMs`, а не регуляркой по первому числу; класс сбоя гостя не смешивать с классами собственных вызовов.

@@ -168,3 +168,11 @@ Paste файлов, vision-capability gate (двойной), скрытый dead
 **Суть:** Cargo и другие терминальные команды пишут `ESC [ … m` для цвета и `ESC ] … BEL` для заголовка окна. Проверка `DISALLOWED_CONTROLS` видела `ESC` и отклоняла весь журнал. Теперь `stripAnsiEscapeSequences` в `common/chatFileAttachments.ts` удаляет CSI/OSC-последовательности после строгого декодирования, а затем проверка отклоняет оставшиеся управляющие байты.
 
 **Применение:** очистка нужна в обоих местах: `looksLikeText` для маршрутизации и `readAttachmentText` для фактического содержимого. Снимать все управляющие байты нельзя: ANSI-команды известны и безопасно удаляются целиком, неизвестные управляющие символы остаются признаком бинарника.
+
+## [архитектура] Картинки из `mcp_tool_result` в чате и превью (23.12.2026)
+
+**Контекст:** разбор DIGEST-1201 (12-20). Типы изображений в `common/mcpServiceTypes.ts:282-286` уже были, но перенос в diff и превью не работал, а `electron-main/mcpChannel.ts` бросал на `returnValue.type === 'image'`.
+
+**Суть:** в `common/mcpServiceTypes.ts` экспортированы `ResponseImageTypes` и `ImageData`, `ToolMessage` получил `images?: ChatImageAttachment[]`. `electron-main/mcpChannel.ts` разбирает ветку `returnValue.type === 'image'` (проверка `isError` и MIME, `callResult` сохранён). `common/mcpImageResult.ts` переводит base64 в `ChatImageAttachment` с размерами PNG, JPEG, GIF, WebP, SVG; bmp, tiff и ico дают `undefined` и остаются текстовым placeholder. `chatThreadService._runToolCall` кладёт картинку в success-сообщение, `mcpService.stringifyResult` — `[Изображение: ...]`. `GenericToolWrapper` (в `react/src` и `react/src2`) показывает `ImageMessageRenderer` (сетка и лайтбокс), сообщение открыто сразу. `mcpChannel` по-прежнему разбирает только `content[0]`, несколько картинок в результате типами не предусмотрены. Тесты: `test/common/mcpImageResult.test.ts`, `test/common/chatThreadSerialization.test.ts`.
+
+**Применение:** новые MIME для превью добавлять в `mcpImageResult.ts` и `ChatImageAttachment`; неподдержанные типы не ломают результат, а остаются текстом.

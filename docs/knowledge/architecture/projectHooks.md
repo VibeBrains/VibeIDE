@@ -108,3 +108,17 @@ issue #10 хост ждёт `hookSpecificOutput.permissionDecision`, а отве
 проверять в обе стороны: не только «наш хук у нас», но и «чужой хук у нас».
 
 Связано: [telegramBridge.md](telegramBridge.md) (тот же принцип «настройка сильнее промпта»), [[designContext]] (дизайн-хук — частный случай этой же идеи, появившийся раньше).
+
+## [архитектура] Бинарный хук через Gemini Decisions: вид `gemini-decision` (23.12.2026)
+
+**Контекст:** разбор DIGEST-1201 (12-17). Детерминированные хуки умеют команду и код выхода, а вопрос «опасно? да/нет» без полного вызова модели оставался вне формата.
+
+**Суть:**
+- Новый вид хука `gemini-decision` (`common/hooks/geminiDecision.ts`, разбор в `hookConfig.ts`, вердикт в `hookOutcome.ts`) требует поле `question`. Ответ строго «да» или «нет» (регистр и пробелы допускаются): «да» — отказ, «нет» — продолжение.
+- Недоступность модели, таймаут, ошибка сети или HTTP, нечитаемый ответ дают `broken` без блокировки даже при `onFailure: block`.
+- Настройка `vibeide.hooks.geminiDecision.enabled` по умолчанию `false`; без неё хук пропускается с уведомлением.
+- В `.vibe-defaults/providers/google-gemini.jsonc` добавлено `decisions: { model: "gemini-decision-2" }`. Точного пути endpoint и схемы запроса в сводке 17.12.2026 нет, поэтому `decisions.url` задаёт пользователь (поддерживается плейсхолдер `{model}`); без `url` хук недоступен и не блокирует. Тело запроса — привычный Gemini-конверт `contents`, ответ читается как строка, `answer`, `text` или `candidates[0].content.parts[*].text`.
+- Факты модели по сводке: `gemini-decision-2` вышел 15.12.2026, Decisions API v1beta, ноль выходных токенов, вероятности и уверенность, цены не раскрыты. Живые вызовы не проверялись: ключей и сервисов нет.
+- Пути: `common/vibeProvidersFile.ts`, `browser/vibeProvidersSchemaContribution.ts`, `electron-main/hooks/vibeHooksMainService.ts`, `electron-browser/hooks/vibeHooksService.ts`, `common/vibeAgentBehaviorConfiguration.ts`, `common/hooks/vibeHookTypes.ts`; спеки `docs/manuals/hooksSpec.md`, `docs/manuals/providersSpec.md`; тесты `geminiDecision.test.ts`, `projectHooks.test.ts`, `pipelineGate.test.ts`.
+
+**Применение:** бинарный вопрос к модели — отдельный вид хука с выключенной настройкой по умолчанию; сбой или отсутствие URL не блокирует ход. Ненадёжный участок протокола (endpoint) не выдумывается, а остаётся настройкой пользователя.

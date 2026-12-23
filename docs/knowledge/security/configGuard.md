@@ -160,3 +160,15 @@ HTTP API запускает агента, MCP-gateway вызывает инст�
 `scanLaunchCommand` и вызываются для обоих файлов: правило, добавленное для одного, не может молча пропустить
 другой. Выдача для `mcp.json` не изменилась ни в одном символе — это держат прежние 40 тестов. У агентов
 префикс правил `acp-agent-`; в режиме `block` агент с критичной находкой не предлагается во вкладке.
+
+## [решение] Доверие ACP-агента при автозапуске и аудит расширения прав (23.12.2026)
+
+**Контекст:** `agents.json` уже был покрыт Config Guard (`common/vibeConfigGuard.ts:386`, `scanAgentsConfig`; вызов в `browser/acp/vibeAcpRegistryService.ts:228`). Оставались доверие при автозапуске и аудит расширения прав — их в `common/acp/acpAudit.ts` не было.
+
+**Суть:**
+- `common/acp/acpAgentTrust.ts` считает отпечаток launch-формы (команда, аргументы, cwd, env, MCP-серверы) и хранит одобрения в workspace storage; секреты не записываются.
+- `browser/acp/vibeAcpSessionsService.ts`: запуск, продолжение и переподключение агента требуют одобрения человека; при изменении отпечатка вопрос задаётся снова; отказ не запускает процесс.
+- `common/acp/acpAudit.ts` и `common/auditLogService.ts` пишут события `acp_trust` и `acp_permission_expansion` (постоянное разрешение и расширение режима; сужение не пишется). Опасные действия по-прежнему требуют подтверждения.
+- Тесты: `test/common/acpAudit.test.ts`, `test/browser/vibeAcpSessionsPermissions.test.ts`, диалог в `test/browser/vibeAcpSessionsReview.test.ts`.
+
+**Применение:** новый путь запуска ACP-агента проводить через проверку доверия; новое расширение прав — через запись `acp_permission_expansion`, иначе аудит покажет неполную картину.

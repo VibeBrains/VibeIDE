@@ -185,3 +185,41 @@
 - **ГОЧА, вскрытая раннером:** whitelist-таблицы ролей несли несуществующие имена тулов (`list_dir`/`write_file`/`semantic_search`/`run_terminal_command`) — заглушка не проверяла; исправлены на реальные builtin-ids (`ls_dir`/`rewrite_file`+`create_file_or_folder`/`search_for_files`/`run_command`). Урок: имена в whitelist'ах сверять с `builtinToolDefs`.
 
 **Применение:** «модель на роль» разблокирована — `SubagentRunRequest.modelSelection` готово, осталось `modelSelectionOfRole` в settings-state + UI. Следующие фазы: worktree для implement-step, inline-карточки прогресса, unattended-режим (J). Live-smoke: маршрут ролей на реальной задаче через «Показать маршрут ролей»/оркестратор.
+
+## [архитектура] Окно наблюдения за агентами (23.12.2026)
+
+**Контекст:** разбор DIGEST-1201 (12-14). Нужно отдельное окно, где видны роли субагентов и гости ACP разом.
+
+**Суть:** чистая часть — `common/agentObservation.ts`: строки ролей и гостей ACP с русскими подписями состояний, подробностями (цель, шаги, токены, вопросы к человеку, ошибка), признаками `active`/`isError` и подсчётом «в работе». Окно — `browser/vibeAgentsWindowService.ts`: отдельное aux-окно через `IAuxiliaryWindowService.open({ mode: Normal, ... })` (образец — `src/vs/workbench/contrib/agentsVoice/browser/agentsVoiceWindowService.ts`). Данные только читаются из `IVibeSubagentService` (роли запускает `vibeSubagentRunnerService.ts`) и `IVibeAcpSessionsService` (`acp/`), перерисовка по их событиям. Команда палитры — «Окно наблюдения за агентами». Строки интерфейса только на русском. Правка `vibe-scroll` (гейт прокрутки) сделана по проверке после сдачи. Тест — `test/common/agentObservation.test.ts` (6 тестов).
+
+**Применение:** новое состояние агента добавлять в `agentObservation.ts` подписью и признаками; окно не держит своих источников данных.
+
+---
+
+## [архитектура] Сводка хода поверх audit-log (23.12.2026)
+
+**Контекст:** разбор DIGEST-1201 (12-20). Дневной дайджест прогонов (`common/agentDailyDigest.ts`) уже был, а нарратива хода поверх журнала аудита и диффов не было.
+
+**Суть:** чистый сборщик `buildTurnSummary` и `formatTurnSummary` в `common/agentTurnSummary.ts`: фильтр событий по треду (`traceId`, `actorId`, `meta.threadId`), разделы «Что сделано», «Почему (по журналу)», «Что осталось», дифф из `git diff --stat` или файлов из журнала, честная строка для пустого треда. Команда `vibeide.agent.showTurnSummary` («Показать сводку хода») в `browser/vibeCommands.ts` берёт `audit.queryRecent(500)` и `scm.gitStat`, открывает plaintext-редактор. Тест — `test/common/agentTurnSummary.test.ts` (4 сценария: фильтр тредов, разделы, разбор `diff --stat`, пустой тред).
+
+**Применение:** отчёт о ходе собирать чистой функцией из журнала; новый раздел — в `agentTurnSummary.ts` и тест, команда не меняется.
+
+---
+
+## [архитектура] Дрейф цели относительно плана (23.12.2026)
+
+**Контекст:** разбор DIGEST-1201 (12-21). Анти-луп держал только порог `common/agentLoopHeuristics.ts:82`, сверки действий с persistent plan не было; производителей loop detector и dead man's switch не было.
+
+**Суть:** `common/planGoalDrift.ts` сравнивает действие со всеми активными шагами плана (`tool-outside-plan`, `file-outside-plan`, `mcp-outside-allowlist`); чтение и служебные инструменты дрейфом не считаются; есть адаптер `planGoalFromPreFlight` под `PreFlightPlan`. Persistent-план берётся из `PlanMessage` треда (`_getCurrentPlan`), pre-flight — из `common/vibePreFlightService.ts` (производителей и вызовов в коде нет). Нудж `goalDriftNudge` добавлен в `common/agentNudges.ts`; `chatThreadService._runToolCall` дополняет результат через `_maybeAppendGoalDriftNudge` один раз на план, вид и цель. Производители подключены в `chatThreadService`: `recordAction` на исполняемый вызов инструмента; DMS (`vibeDeadMansSwitchService.ts`) — `start`, `include`, `stop`, `approve`, `exclude` на старт и продолжение прогона, `awaiting_user`, одобрение плана и инструмента, ожидание плана, паузу rate-limit, abort, reject и delete. Причина DMS переведена на русский. Порог loop detector по умолчанию 3, DMS — 5 минут (`vibeLoopDetectorService.ts`). Тесты: `test/common/planGoalDrift.test.ts`, `test/common/agentNudges.test.ts`.
+
+**Применение:** сравнение действия с планом — чистая функция `planGoalDrift.ts`; новые виды плановых ограничений добавлять туда же и в тест.
+
+---
+
+## [архитектура] Проактивный агент между сессиями (23.12.2026)
+
+**Контекст:** разбор DIGEST-1201 (12-09). Фоновые агенты (`browser/vibeBackgroundAgentRuntime.ts`) и «внимание» Telegram уже были, а проактивного агента между сессиями не было.
+
+**Суть:** условия запуска и сборка задачи — `common/proactiveAgent.ts`: выключенная настройка, отсутствие задачи, неактивность меньше N минут, идущий ход, повтор в том же периоде неактивности. Сервис — `browser/vibeProactiveAgentService.ts` (вкладка — `browser/vibeProactiveAgentContribution.ts`): таймер наблюдения за текущим тредом, задача из файла задачи, брифа последнего плана или плана треда, запрос к модели, запись расхода через `IVibeSpendLedgerService` по цене модели, журнал активности, событие `onDidProduceHint`. Настройки: `vibeide.proactiveAgent.enabled` (по умолчанию `false`), `vibeide.proactiveAgent.idleMinutes` (по умолчанию 15, зажим 1–240), `vibeide.proactiveAgent.taskFile` (путь относительно открытой папки). Подсказка добавляется в чат через `addAssistantNotice`; собственная подсказка не считается оживлением треда, поэтому период неактивности не перезапускается. Отдельного экрана активности нет: активность пишется в канал «Активность агента VibeIDE» и доступна через `activity()`. Telegram-мост (`electron-browser/telegram/vibeTelegramBridgeContribution.ts`) подписан на `onDidProduceHint` и рассылает подсказку привязанным чатам, пока мост жив. Тест — `test/common/proactiveAgent.test.ts`. Расход в `IVibeSpendLedgerService` сам `vibeBackgroundAgentRuntime.ts` не пишет: это делает субагентский раннер, проактивный агент пишет тем же способом.
+
+**Применение:** проактивный агент выключен по умолчанию; задача задаётся файлом или планом треда, а подсказка не сбрасывает таймер неактивности.

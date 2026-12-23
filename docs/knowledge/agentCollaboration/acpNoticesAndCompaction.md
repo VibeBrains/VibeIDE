@@ -103,3 +103,16 @@ lock `stand.lock` через `shlock`; агент закреплён `@0.95.0` �
 - Другие гости (Cursor, Kimi Code CLI, OpenHands) эти capability вообще читают или нет: в реестре у агентов версии схемы не указаны
 - `session/load`-replay: адаптер материализует сущность compaction терминально под новым id — мы её гасим; поведение при resume —
   без изменений (кадров нет)
+
+## [реализовано] ACP 1.26–1.37: квоты, rewind/fork и расход по `token_usage` (23.12.2026)
+
+**Контекст:** разбор сводок DIGEST-1201 (08, 10, 12, 17 и 23.12.2026). В схемах ACP пришли новые кадры и методы, а ключа клиентской возможности квот и токенов в сводках нет. Правило то же, что у notices и compaction: сначала разбор и показ, потом capability в `initialize`.
+
+**Суть:**
+- **Квоты.** В `acpProtocol.ts` добавлены метод `quota/status`, уведомление `quota/status_update`, `agentSupportsQuotaStatus` и `quotaStatusOf` — терпимый разбор пулов (метка, остаток, предел, использовано, единица, сброс, URL). `vibeAcpMainService.ts` опрашивает квоты после `initialize` и перед сессией, хранит снимок на процессе и отдаёт события `quota`. `vibeAcpSessionsService.ts` держит снимок в сессии и обновляет его событием; снимок переживает переподключение. Статус внешнего агента (`vibeProviderStatusBar.ts`) показывает первый пул в тексте и подробности в подсказке.
+- **Rewind и fork.** `session_rewound` разбирается в `AcpUpdate` как `kind: 'rewind'` (правки из `content` и `diffs`), проходит через события, `AcpSessionLog` (`acpRewind`), зеркало треда (`acp_rewind`), строку UI `AcpRewindLine` с раскрываемым «было → стало» (`AcpDiffBlock`), экспорт Markdown и Telegram-сводку. `session/rewind` заведён константой только как v2-метод и не вызывается. `session/fork` и `agentSupportsFork` заведены, вызов не подключён: UI и сценария ветки нет.
+- **Расход.** В `acpProtocol.ts` разбираются `token_usage` и `tokenUsageOf` (`usage`, `cumulativeUsage`, стоимость); пустой или битый кадр отбрасывается. Расход показывают журнал хода (`acpChatRunner.ts`), итог хода Telegram (`formatAcpTurnEnd`) и подсказка статуса; форматирование — `acpCost.ts`.
+- **Replay.** Снимки auth, quota и token сохраняются как актуальное состояние во время `session/load` и передаются в `IAcpSession` и при переподключении. Граница воспроизведения снимается по успешному ответу на `session/load`, иначе живые кадры в том же куске stdout терялись.
+- `initialize` не менялся: ключа клиентской возможности для квот и токенов в сводках нет, поле не выдумано.
+
+**Применение:** новый кадр ACP — сначала разбор, журнал, зеркало и показ; capability в `initialize` объявлять только по известному из схемы ключу. Пути: `common/acp/acpProtocol.ts`, `acpTypes.ts`, `acpSessionLog.ts`, `acpThreadMirror.ts`, `acpCost.ts`, `electron-main/acp/vibeAcpMainService.ts`, `browser/acp/vibeAcpSessionsService.ts`, `acpChatRunner.ts`, `browser/vibeProviderStatusBar.ts`, `AcpChat.tsx`, `SidebarChat.tsx`; тесты `acpProtocol.test.ts`, `acpSessionLog.test.ts`, `acpThreadMirror.test.ts`, `acpCost.test.ts`, `acpPermissionCard.test.ts`.

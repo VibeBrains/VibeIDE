@@ -30,3 +30,11 @@
 
 - **Единый источник списка команд:** `browser/vibeideCommandCatalog.ts` `collectVibeideCommands(keybindingService)` — читает канонический `MenuRegistry.getMenuItems(MenuId.CommandPalette)` (реестр, не копия), фильтр `id.startsWith('vibe')`. Окно «VibeIDE Команды» теперь берёт список ОТСЮДА (инлайн-логика из `VibeCommandsPalette.tsx` убрана). Любой будущий потребитель — через этот хелпер.
 - **Word wrap по умолчанию ON:** `browser/vibeDefaultSettingsOverrides.ts` → `registerDefaultConfigurations([{ overrides: { 'editor.wordWrap': 'on' } }])`. Меняет дефолт (явный выбор пользователя сохраняется). Кросс-платформенный механизм; `product.json.configurationDefaults` работает только в web-сборке — поэтому не он.
+
+## [грабли] Слияние main набора с серией теряет строки файлов (23.12.2026)
+
+**Контекст:** при объединении `origin/main` набора с веткой серии (`d0f9fac`) merge взял версию `origin/main` у `.vibe-defaults/providers/zai.jsonc` и потерял коммит серии: у `glm-5.4` пропали `cost`, `costNote`, `reasoning`, комментарии и шапка про цену и окно. Тест `seededDefaultsInert` заодно ждал у одного из правил набора прежнее `alwaysApply: false`, хотя `origin/main` намеренно перевёл его во включённое (`36a36d8`).
+
+**Суть:** слияние не гарантирует сохранение строк серии в файлах, которые правили обе стороны. Потери в `zai.jsonc` вернула правка 7e0c93a с сохранением пришедшего из `origin/main` (`maxOutputTokens`, множители квоты); ожидание теста обновлено (618e2391bd4). Сверка остальных файлов серии (`git diff --name-only origin/main d0f9fac^1`) потерь не нашла: `README.md`, `openai.jsonc` и `google-gemini.jsonc` несли правки обеих сторон; у одного из навыков набора версия серии перекрыта более новой версией `origin/main` — это не потеря. `versions.json` перегенерирован генератором, манифест обновлён.
+
+**Применение:** после слияния `main` набора с серией сверять файлы обеих сторон (`git diff --name-only` для каждой стороны) и проверять пропавшие строки, а не полагаться на автоматический merge.
