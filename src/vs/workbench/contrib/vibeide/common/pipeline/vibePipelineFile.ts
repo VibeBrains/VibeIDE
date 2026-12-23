@@ -630,6 +630,20 @@ function parseStep(raw: unknown, roleModels: ReadonlyMap<string, string>, roleRu
 	};
 }
 
+/**
+ * What a review role found in a step, as the role gave it.
+ *
+ * The review roles answer in prose: no number of findings can be parsed out of it deterministically,
+ * so the record holds the answer itself, trimmed.
+ */
+export interface PipelineStepFindings {
+	readonly role: string;
+	/** Verdict when the role gave one in the recognised form; absent when it did not. */
+	readonly verdict?: ReviewVerdict;
+	/** The role's answer, at most 400 characters. */
+	readonly text: string;
+}
+
 /** What one finished step leaves behind for the next one. */
 export interface PipelineStepOutcome {
 	readonly role: string;
@@ -670,6 +684,8 @@ export interface PipelineStepOutcome {
 		/** Whether the reviewer read the worker's own summary — recorded so the two modes can be compared. */
 		readonly sawWorkerSummary: boolean;
 	};
+	/** Set on a step whose own role is a review role: what that role found, kept for later comparison. */
+	readonly findings?: PipelineStepFindings;
 }
 
 export interface PipelineStepInput {

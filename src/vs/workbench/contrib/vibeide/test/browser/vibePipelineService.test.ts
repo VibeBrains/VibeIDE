@@ -320,3 +320,58 @@ suite('VibePipelineService — переходы шагов', () => {
 		});
 	});
 });
+
+suite('VibePipelineService — находки ревью в журнале', () => {
+
+	const disposables = ensureNoDisposablesAreLeakedInTestSuite();
+
+	async function runReviewPipeline(steps: object[], answers: Record<string, ScriptedAnswer[]>) {
+		const fileService = disposables.add(new FileService(new NullLogService()));
+		disposables.add(fileService.registerProvider(Schemas.file, disposables.add(new AtomicInMemoryProvider())));
+		await fileService.writeFile(URI.file('/ws/.vibe/pipelines.json'), VSBuffer.fromString(JSON.stringify({ version: 1, pipelines: [{ id: 'review', steps }] })));
+		const subagents = new QueuedSubagents(answers);
+		const service = disposables.add(new VibePipelineService(
+			fileService,
+			new TestContextService(testWorkspace(URI.file('/ws'))),
+			subagents,
+			new NoHooks(),
+			new TestConfigurationService(),
+			new class extends mock<IVibeideSettingsService>() { },
+			new class extends mock<INotificationService>() { },
+			new NoGitRunDiff(),
+			new class extends mock<IVibeVerifyGateService>() { },
+			new class extends mock<IVibeDynamicProvidersService>() { },
+			new class extends mock<IAuditLogService>() { },
+		));
+		await service.run('review', 'thread-1');
+		const journalText = await fileService.readFile(URI.file('/ws/.vibe/local/pipeline-runs.jsonl')).then(f => f.value.toString(), () => '');
+		return parsePipelineRunJournal(journalText).at(-1);
+	}
+
+	test('журнал пишет находки каждой роли ревью в запись её шага', async () => {
+		const record = await runReviewPipeline([
+			{ role: 'code-reviewer', task: 'Найди дефекты' },
+			{ role: 'critic', task: 'Сверь с задачей' },
+		], {
+			'code-reviewer': [{ summary: 'Найдено: деление на ноль в src/a.ts', artifacts: [] }],
+			critic: [{ summary: 'Всё сходится, замечаний нет', artifacts: [] }],
+		});
+		const findingsOf = (role: string) => record?.outcomes.find(outcome => outcome.role === role)?.findings;
+		assert.deepStrictEqual({
+			reviewer: findingsOf('code-reviewer'),
+			critic: findingsOf('critic'),
+		}, {
+			reviewer: { role: 'code-reviewer', text: 'Найдено: деление на ноль в src/a.ts' },
+			critic: { role: 'critic', text: 'Всё сходится, замечаний нет' },
+		});
+	});
+
+	test('шаг не ревью-роли поля находок в записи не получает', async () => {
+		const record = await runReviewPipeline([{ role: 'qa', task: 'Прогони тесты' }], {
+			qa: [{ summary: 'тесты зелёные', artifacts: [] }],
+		});
+		const outcome = record?.outcomes.find(item => item.role === 'qa');
+		assert.ok(outcome);
+		assert.strictEqual('findings' in outcome, false);
+	});
+});

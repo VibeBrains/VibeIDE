@@ -74,7 +74,7 @@ import { CollectedDiff, IVibeRunDiffService } from '../common/vibeideSCMTypes.js
 import { IVibeVerifyGateService } from './vibeVerifyGateService.js';
 import { VSBuffer } from '../../../../base/common/buffer.js';
 import { resolveRuntimeStatePath, VIBE_LOCAL_DIR } from '../common/vibeRuntimeStateLocation.js';
-import { compactPipelineRunJournal, parsePipelineRunJournal, pipelineShapeOf, PipelineRunRecord, ResumableRun, resumableRunOf, serializePipelineRun } from '../common/pipeline/pipelineRunJournal.js';
+import { compactPipelineRunJournal, isReviewRole, parsePipelineRunJournal, pipelineShapeOf, PipelineRunRecord, ResumableRun, resumableRunOf, reviewFindingsOf, serializePipelineRun } from '../common/pipeline/pipelineRunJournal.js';
 
 const CONFIG_REVIEWER_SEES_SUMMARY = 'vibeide.pipeline.reviewerSeesStepSummary';
 
@@ -948,6 +948,8 @@ export class VibePipelineService extends Disposable implements IVibePipelineServ
 				status: result.status,
 				summary: result.summary,
 				artifacts: result.artifacts ?? [],
+				// Ответ роли-ревьюера — в записи её шага: по нему позже сравнивают роли ревью между собой
+				...(isReviewRole(step.role) && result.status === 'success' ? { findings: reviewFindingsOf(step.role, result.summary) } : {}),
 				...(branchesOfResult.length > 0 ? { unmergedBranches: branchesOfResult } : {}),
 				...(escalated ? { escalatedTo: step.escalateTo } : {}),
 				...(review ? { review } : {}),

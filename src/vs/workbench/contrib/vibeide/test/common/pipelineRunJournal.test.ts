@@ -5,7 +5,7 @@
 
 import * as assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { compactPipelineRunJournal, parsePipelineRunJournal, pipelineShapeOf, PipelineRunRecord, resumableRunOf, runHadTransitions, serializePipelineRun } from '../../common/pipeline/pipelineRunJournal.js';
+import { compactPipelineRunJournal, parsePipelineRunJournal, pipelineShapeOf, PipelineRunRecord, resumableRunOf, REVIEW_ANSWER_MAX_CHARS, reviewFindingsOf, runHadTransitions, serializePipelineRun } from '../../common/pipeline/pipelineRunJournal.js';
 import { PipelineStepOutcome, VibePipeline } from '../../common/pipeline/vibePipelineFile.js';
 
 /** An interrupted pipeline run continues from its unfinished steps — the numbers AND the outcomes of the finished ones are kept */
@@ -111,5 +111,26 @@ suite('pipeline run journal', () => {
 			parsedLinear: [linear],
 			transited: { transitions: 2, visits: [2, 2, 1, 1, 1] },
 		});
+	});
+
+	test('старая запись шага без поля находок читается', () => {
+		const old = '{"runId":"old","pipelineId":"feature","shape":"code-reviewer","totalSteps":1,"status":"completed","epoch":"e","startedAt":1,"heartbeatAt":2,"outcomes":[{"role":"code-reviewer","step":1,"status":"success","summary":"замечаний нет","artifacts":[]}]}\n';
+		const parsed = parsePipelineRunJournal(old);
+		assert.strictEqual(parsed[0]?.outcomes[0].findings, undefined);
+	});
+
+	test('ответ роли-ревьюера прозой хранится обрезанным текстом', () => {
+		const found = reviewFindingsOf('code-reviewer', '  Найдено: деление на ноль в src/a.ts  ');
+		assert.deepStrictEqual(found, { role: 'code-reviewer', text: 'Найдено: деление на ноль в src/a.ts' });
+	});
+
+	test('распознанный вердикт попадает в запись шага', () => {
+		const verdict = reviewFindingsOf('code-reviewer', 'ВЕРДИКТ: принято')?.verdict;
+		assert.strictEqual(verdict, 'accepted');
+	});
+
+	test('ответ роли обрезается до 400 символов', () => {
+		const text = reviewFindingsOf('code-reviewer', 'а'.repeat(REVIEW_ANSWER_MAX_CHARS + 100))?.text;
+		assert.deepStrictEqual({ length: text?.length, clipped: text?.endsWith('…') }, { length: REVIEW_ANSWER_MAX_CHARS, clipped: true });
 	});
 });

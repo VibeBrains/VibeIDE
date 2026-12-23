@@ -12,7 +12,7 @@
  * Pure: the pipeline service reads and writes the file (`.vibe/local/pipeline-runs.jsonl`).
  */
 
-import { PipelineStepOutcome, VibePipeline } from './vibePipelineFile.js';
+import { parseReviewVerdict, PipelineStepFindings, PipelineStepOutcome, VibePipeline } from './vibePipelineFile.js';
 
 export type PipelineRunStatus = 'running' | 'completed' | 'failed' | 'stopped';
 
@@ -62,6 +62,32 @@ export function pipelineShapeOf(pipeline: Pick<VibePipeline, 'steps'>): string {
 /** One journal line */
 export function serializePipelineRun(record: PipelineRunRecord): string {
 	return `${JSON.stringify(record)}\n`;
+}
+
+/** Роли ревью, чей ответ пишется в запись шага */
+const REVIEW_ROLES: ReadonlySet<string> = new Set(['code-reviewer', 'critic']);
+
+/** Обрезка ответа роли: длинный ответ в журнале целиком не нужен */
+export const REVIEW_ANSWER_MAX_CHARS = 400;
+
+/** Шаг выполняет роль-ревьюер, чей ответ пишется в журнал */
+export function isReviewRole(role: string): boolean {
+	return REVIEW_ROLES.has(role);
+}
+
+/**
+ * Ответ роли-ревьюера для записи шага.
+ *
+ * Роль отвечает прозой: число находок из неё детерминированно не разбирается, поэтому в записи —
+ * обрезанный текст ответа, по нему роли ревью сравнивают между собой позже.
+ * Вердикт пишется только распознанный существующим разбором.
+ */
+export function reviewFindingsOf(role: string, answer: string | undefined): PipelineStepFindings {
+	const parsed = parseReviewVerdict(answer);
+	const verdict = parsed === 'unclear' ? undefined : parsed;
+	const trimmed = (answer ?? '').trim();
+	const text = trimmed.length <= REVIEW_ANSWER_MAX_CHARS ? trimmed : `${trimmed.slice(0, REVIEW_ANSWER_MAX_CHARS - 1)}…`;
+	return { role, ...(verdict ? { verdict } : {}), text };
 }
 
 function isRecord(value: unknown): value is PipelineRunRecord {
