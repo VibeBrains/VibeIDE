@@ -9,6 +9,29 @@ import { Disposable } from '../../../../base/common/lifecycle.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
 import { registerSingleton, InstantiationType } from '../../../../platform/instantiation/common/extensions.js';
+import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+import { Registry } from '../../../../platform/registry/common/platform.js';
+import { IConfigurationRegistry, Extensions as ConfigurationExtensions } from '../../../../platform/configuration/common/configurationRegistry.js';
+import { localize } from '../../../../nls.js';
+import { SUPERVISED_APPROVAL_TIMEOUT_MS, decideOnSupervisedTimeout, readSupervisedApprovalTimeout } from './supervisedApprovalTimeout.js';
+
+// ── Configuration ─────────────────────────────────────────────────────────────
+// Поведение карточки, простоявшей без ответа в режиме «под присмотром». Умолчание — как было.
+Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).registerConfiguration({
+	id: 'vibeide',
+	properties: {
+		'vibeide.safety.supervisedApprovalTimeout': {
+			type: 'string',
+			enum: ['approve', 'reject'],
+			enumDescriptions: [
+				localize('vibeide.safety.supervisedApprovalTimeout.approve', "Через 30 секунд без ответа действие выполняется — как раньше."),
+				localize('vibeide.safety.supervisedApprovalTimeout.reject', "Через 30 секунд без ответа действие отклоняется: без вас ничего не выполняется."),
+			],
+			default: 'approve',
+			description: localize('vibeide.safety.supervisedApprovalTimeout', "Что делать с подтверждением в режиме «под присмотром», если за 30 секунд ответа не было."),
+		},
+	},
+});
 
 export type ToolApprovalDecision = 'approved' | 'rejected' | 'pending';
 
@@ -71,6 +94,7 @@ class VibeToolApprovalService extends Disposable implements IVibeToolApprovalSer
 	}>();
 
 	constructor(
+		@IConfigurationService private readonly _configurationService: IConfigurationService,
 	) {
 		super();
 	}
@@ -89,13 +113,19 @@ class VibeToolApprovalService extends Disposable implements IVibeToolApprovalSer
 		return new Promise<ToolApprovalDecision>(resolve => {
 			this._pending.set(request.requestId, { request: fullRequest, resolve });
 
-			// Supervised mode: auto-approve after timeout (from DMS settings)
+			// Режим «под присмотром»: без ответа — по настройке `vibeide.safety.supervisedApprovalTimeout`
 			if (request.trustScoreLevel === 'supervised') {
 				setTimeout(() => {
-					if (this._pending.has(request.requestId)) {
-						this.approve(request.requestId);
+					if (!this._pending.has(request.requestId)) {
+						return;
 					}
-				}, 30_000); // 30s auto-approve in supervised mode
+					const behaviour = readSupervisedApprovalTimeout(this._configurationService.getValue('vibeide.safety.supervisedApprovalTimeout'));
+					if (decideOnSupervisedTimeout(behaviour) === 'approved') {
+						this.approve(request.requestId);
+					} else {
+						this.reject(request.requestId);
+					}
+				}, SUPERVISED_APPROVAL_TIMEOUT_MS);
 			}
 		});
 	}
