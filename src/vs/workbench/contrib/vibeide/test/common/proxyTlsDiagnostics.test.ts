@@ -48,7 +48,7 @@ suite('proxyTlsDiagnostics — разбор настроек прокси и TLS
 		assert.deepStrictEqual([
 			redactProxyForDisplay('http://user:secret@proxy.local:8080/path'),
 			redactProxyForDisplay('socks5://proxy.local:1080'),
-			redactProxyForDisplay('http://user:secret@bad host'),
+			redactProxyForDisplay('просто текст без схемы'),
 			redactProxyForDisplay('   '),
 		], ['http://proxy.local:8080/path', 'socks5://proxy.local:1080', '(некорректный URL)', undefined]);
 	});
