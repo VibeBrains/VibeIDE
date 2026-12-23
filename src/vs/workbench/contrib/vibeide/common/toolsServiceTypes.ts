@@ -297,6 +297,7 @@ export type BuiltinToolResultType = {
 		summary: string | undefined;
 		summaryError?: string;
 		opinions: readonly { readonly providerName: string; readonly modelName: string; readonly text: string; readonly error?: string; readonly durationMs: number }[];
+		challenge?: { readonly providerName: string; readonly modelName: string; readonly text: string; readonly error?: string; readonly durationMs: number; readonly floating?: boolean };
 	};
 	'search_symbols': { symbols: Array<{ name: string; kind: string; uri: URI; startLine: number; startColumn: number; endLine: number; endColumn: number }> };
 	'automated_code_review': { issues: Array<{ severity: 'error' | 'warning' | 'info'; message: string; line: number; column: number; suggestion?: string }> };

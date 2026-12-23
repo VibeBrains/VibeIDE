@@ -11,7 +11,7 @@ import { InstantiationType, registerSingleton } from '../../../../platform/insta
 import { ILLMMessageService } from '../common/sendLLMMessageService.js';
 import { IVibeideSettingsService } from '../common/vibeideSettingsService.js';
 import { ModelSelection } from '../common/vibeideSettingsTypes.js';
-import { councilAdviserPrompt, councilSummaryPrompt, CouncilOpinion, CouncilRequest, CouncilResult } from '../common/modelCouncil.js';
+import { councilAdviserPrompt, councilChallengePrompt, councilSummaryPrompt, CouncilOpinion, CouncilRequest, CouncilResult } from '../common/modelCouncil.js';
 import { canonicalProviderId } from '../common/providerVendor.js';
 
 export const IVibeModelCouncilService = createDecorator<IVibeModelCouncilService>('vibeModelCouncilService');
@@ -20,7 +20,7 @@ export interface IVibeModelCouncilService {
 	readonly _serviceBrand: undefined;
 	/** Models configured as advisers, in the order they were listed. */
 	advisers(): readonly ModelSelection[];
-	/** Asks every adviser in parallel, then has one model fold the answers. */
+	/** Asks every adviser in parallel, has one model fold the answers, then runs the adversarial breaker step. */
 	ask(request: CouncilRequest, token?: { readonly isCancellationRequested: boolean }): Promise<CouncilResult>;
 }
 
@@ -28,6 +28,8 @@ export interface IVibeModelCouncilService {
 export const COUNCIL_ADVISERS_KEY = 'vibeide.council.advisers';
 /** Which model folds the opinions; empty falls back to the chat model. */
 export const COUNCIL_SUMMARISER_KEY = 'vibeide.council.summariser';
+/** Which model tries to break the summary; empty falls back to the summariser model. */
+export const COUNCIL_BREAKER_KEY = 'vibeide.council.breaker';
 /** Ceiling per adviser, in milliseconds — a council must not hold a turn hostage. */
 export const COUNCIL_TIMEOUT_MS = 120000;
 
@@ -43,7 +45,9 @@ function parseSelection(entry: string): ModelSelection | undefined {
  * The council: several models answer the same question independently, one folds the answers.
  *
  * Advisers are asked **in parallel and in isolation** — sequential asking would tempt us to show
- * one answer to the next, and a panel that reads itself stops being independent.
+ * one answer to the next, and a panel that reads itself stops being independent. After the summary
+ * a separate breaker request tries to break it; a model checking its own summary would repeat its
+ * own assumptions.
  *
  * Nothing is configured by default: the feature costs N requests instead of one, so it must be
  * an explicit choice rather than something that quietly multiplies a bill.
@@ -72,6 +76,17 @@ class VibeModelCouncilService extends Disposable implements IVibeModelCouncilSer
 		return parsed ?? this._settings.state.modelSelectionOfFeature['Chat'] ?? undefined;
 	}
 
+	private _breaker(): ModelSelection | undefined {
+		const configured = this._configuration.getValue<string>(COUNCIL_BREAKER_KEY);
+		if (configured) {
+			const parsed = parseSelection(configured);
+			if (parsed) {
+				return parsed;
+			}
+		}
+		return this._summariser();
+	}
+
 	async ask(request: CouncilRequest, token?: { readonly isCancellationRequested: boolean }): Promise<CouncilResult> {
 		const advisers = this.advisers();
 		if (!advisers.length) {
@@ -93,9 +108,16 @@ class VibeModelCouncilService extends Disposable implements IVibeModelCouncilSer
 			return { opinions, summary: undefined, summaryError: 'Некому свести мнения: не выбрана модель чата и не задан «vibeide.council.summariser».' };
 		}
 		const folded = await this._askOne(summariser, councilSummaryPrompt(request, opinions), token);
-		return folded.error || !folded.text.trim()
-			? { opinions, summary: undefined, summaryError: folded.error ?? 'пустой ответ' }
-			: { opinions, summary: folded.text };
+		if (folded.error || !folded.text.trim()) {
+			return { opinions, summary: undefined, summaryError: folded.error ?? 'пустой ответ' };
+		}
+		const summary = folded.text;
+		if (token?.isCancellationRequested) {
+			return { opinions, summary };
+		}
+		const breaker = this._breaker() ?? summariser;
+		const challenge = await this._askOne(breaker, councilChallengePrompt(request, opinions, summary), token);
+		return { opinions, summary, challenge };
 	}
 
 	/** One adviser. Never rejects: a dead provider is an opinion that did not arrive, not a crash. */

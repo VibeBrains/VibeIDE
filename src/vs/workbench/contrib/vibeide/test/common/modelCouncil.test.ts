@@ -5,7 +5,7 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { councilAdviserPrompt, councilSummaryPrompt, COUNCIL_OPINION_LIMIT, CouncilOpinion, formatCouncilResult } from '../../common/modelCouncil.js';
+import { COUNCIL_ORIENTATIONS_TEXT, councilAdviserPrompt, councilChallengePrompt, councilSummaryPrompt, COUNCIL_OPINION_LIMIT, CouncilOpinion, formatCouncilResult } from '../../common/modelCouncil.js';
 
 const opinion = (over: Partial<CouncilOpinion> = {}): CouncilOpinion => ({
 	providerName: 'minimax', modelName: 'MiniMax-M3', text: 'Позиция: делать A.', durationMs: 4200, ...over,
@@ -79,6 +79,69 @@ suite('Model council', () => {
 		assert.deepStrictEqual(
 			{ explains: text.includes('сводящая модель не ответила'), keepsOpinion: text.includes('мнение советника') },
 			{ explains: true, keepsOpinion: true },
+		);
+	});
+
+	test('the shared benchmark table reaches the adviser, the summariser and the report with its warning', () => {
+		const request = { question: 'Брать ли MiniMax M4 дешёвым исполнителем?' };
+		const adviser = councilAdviserPrompt(request);
+		const summary = councilSummaryPrompt(request, [opinion()]);
+		const report = formatCouncilResult(request, { opinions: [opinion()], summary: 'Рекомендация.' });
+		for (const text of [adviser, summary, report]) {
+			assert.deepStrictEqual(
+				{
+					astra: text.includes('71.72'),
+					m4: text.includes('44.95') && text.includes('58.54'),
+					deepseek: text.includes('30.30') && text.includes('57.0') && text.includes('61.1'),
+					warning: text.includes('Не верить одному бенчу'),
+					dated: text.includes('https://www.vals.ai/benchmarks/terminal-bench-4-1') && text.includes('12.12.2026'),
+				},
+				{ astra: true, m4: true, deepseek: true, warning: true, dated: true },
+			);
+		}
+		assert.ok(COUNCIL_ORIENTATIONS_TEXT.includes('независимо (основной ориентир)'));
+	});
+
+	test('the breaker is a separate step that gets the summary, tries to break it and names a mechanical check', () => {
+		const prompt = councilChallengePrompt({ question: 'A или B?', context: 'бюджет' }, [
+			opinion({ text: 'За A, потому что дешевле.' }),
+			opinion({ providerName: 'dead', text: '', error: 'таймаут' }),
+		], 'Сводка: делать A.');
+		assert.deepStrictEqual(
+			{
+				seesSummary: prompt.includes('Сводка: делать A.') && prompt.includes('СВОДКА:'),
+				seesAnswers: prompt.includes('За A, потому что дешевле.'),
+				skipsFailed: !prompt.includes('dead'),
+				attacks: prompt.includes('попробовать её разбить') && prompt.includes('сценарий отказа') && prompt.includes('Контрпример'),
+				mechanical: prompt.includes('Чем спор закрывается механически') && prompt.includes('Lean 4'),
+				checksNumbers: prompt.includes('против таблицы') && prompt.includes('57.0'),
+				noFence: prompt.includes('оба варианта хороши'),
+			},
+			{
+				seesSummary: true, seesAnswers: true, skipsFailed: true, attacks: true,
+				mechanical: true, checksNumbers: true, noFence: true,
+			},
+		);
+	});
+
+	test('the report shows the breaker step and does not hide a breaker that failed', () => {
+		const ok = formatCouncilResult({ question: 'A или B?' }, {
+			opinions: [opinion()],
+			summary: 'Сводка: делать A.',
+			challenge: opinion({ providerName: 'openai', modelName: 'gpt-6.3-astra', text: 'Сценарий отказа: при B дешевле.', durationMs: 3100, floating: true }),
+		});
+		const failed = formatCouncilResult({ question: 'A или B?' }, {
+			opinions: [opinion()],
+			summary: 'Сводка: делать A.',
+			challenge: opinion({ providerName: 'openai', modelName: 'gpt-6.3-astra', text: '', error: 'не ответил за 120 с' }),
+		});
+		assert.deepStrictEqual(
+			{
+				showsBreaker: ok.includes('### Ломатель (адверсариальная проверка)') && ok.includes('Сценарий отказа: при B дешевле.'),
+				marksAlias: ok.includes('openai/gpt-6.3-astra (плавающий алиас)'),
+				namesFailure: failed.includes('Ломатель не ответил') && failed.includes('не ответил за 120 с') && failed.includes('не закрыт'),
+			},
+			{ showsBreaker: true, marksAlias: true, namesFailure: true },
 		);
 	});
 });

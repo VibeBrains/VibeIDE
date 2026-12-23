@@ -35,6 +35,7 @@ const GENERATED: ReadonlyArray<{ readonly script: string; readonly out: string }
 	{ script: 'scripts/gen-docs-bundle.mjs', out: 'src/vs/workbench/contrib/vibeide/common/vibeDocsBundle.generated.ts' },
 	{ script: 'scripts/gen-slop-catalog.ts', out: 'src/vs/workbench/contrib/vibeide/common/slopCatalog.generated.ts' },
 	{ script: 'scripts/gen-stt-models.ts', out: 'src/vs/workbench/contrib/vibeide/common/voice/sttModels.generated.ts' },
+	{ script: 'scripts/gen-model-council.ts', out: 'src/vs/workbench/contrib/vibeide/common/modelCouncilData.generated.ts' },
 ];
 
 const before = new Map<string, string>();
