@@ -24,6 +24,7 @@ import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase 
 import { IChatThreadService } from '../../browser/chatThreadService.js';
 import { watchChatRun } from '../../browser/chatRunWatch.js';
 import { IVibeLoopDetectorService } from '../../browser/vibeLoopDetectorService.js';
+import { IVibeProactiveAgentService, ProactiveAgentHint } from '../../browser/vibeProactiveAgentService.js';
 import { IVibeDeadMansSwitchService } from '../../browser/vibeDeadMansSwitchService.js';
 import { IVibeAgentRunLedgerService } from '../../common/vibeAgentRunLedgerService.js';
 import { buildAgentDailyDigest, formatAgentDailyDigest } from '../../common/agentDailyDigest.js';
@@ -134,6 +135,7 @@ export class VibeTelegramBridgeContribution extends Disposable implements IWorkb
 		@IWorkspaceContextService private readonly _workspaceService: IWorkspaceContextService,
 		@INativeHostService private readonly _nativeHostService: INativeHostService,
 		@IChatThreadService private readonly _chatThreadService: IChatThreadService,
+		@IVibeProactiveAgentService private readonly _proactiveAgent: IVibeProactiveAgentService,
 		@IVibeideSettingsService private readonly _settings: IVibeideSettingsService,
 		@IVibeAgentRunLedgerService private readonly _runLedger: IVibeAgentRunLedgerService,
 		@IVibeAcpSessionsService private readonly _acp: IVibeAcpSessionsService,
@@ -164,6 +166,8 @@ export class VibeTelegramBridgeContribution extends Disposable implements IWorkb
 		this._register(this._chatThreadService.onDidChangeStreamState(e => this._onAttentionStreamState(e.threadId)));
 		this._register(this._chatThreadService.onDidDeleteThread(threadId => this._attention.reset(threadId)));
 		this._register(this._chatThreadService.onDidStopByGuard(e => this._notifyAttention(e.guard === 'loop' ? 'loopStopped' : 'toolErrorsStopped', e.threadId)));
+		// Проактивный агент между сессиями: готовая подсказка уходит и в Telegram
+		this._register(this._proactiveAgent.onDidProduceHint(e => this._onProactiveHint(e)));
 		// Детектор петель и сторож кормит chatThreadService (`recordAction`, `start`/`approve`/`stop`), события идут во внимание
 		this._register(loopDetector.onLoopDetected(e => this._notifyAttention('loopStopped', e.sessionId)));
 		this._register(deadMansSwitch.onAgentPaused(e => this._notifyAttention('agentPaused', e.taskId)));
@@ -962,6 +966,30 @@ export class VibeTelegramBridgeContribution extends Disposable implements IWorkb
 			this._main.send({ chatId, text }).then(
 				delivery => { if (!delivery.ok) { vibeLog.warn('Telegram', `attention not delivered: ${delivery.error ?? 'причина неизвестна'}`); } },
 				err => vibeLog.warn('Telegram', `attention send failed: ${err instanceof Error ? err.message : String(err)}`),
+			);
+		}
+	}
+
+	/**
+	 * Проактивный агент приготовил подсказку «что можно сделать дальше» — отправить её привязанным чатам.
+	 *
+	 * В чате IDE подсказка уже лежит; сюда она приходит, только пока мост жив и есть привязанные
+	 * чаты. Отдельного «прочитано» у неё нет: это совет, а не запрос действия.
+	 */
+	private _onProactiveHint(hint: ProactiveAgentHint): void {
+		const recipients = selectAttentionRecipients({
+			notifyEnabled: true,
+			bridgeLive: this._bridgeLive,
+			allowedChatIds: this._configurationService.getValue<number[]>(VibeTelegramConfigKeys.allowedChatIds) ?? [],
+		});
+		if (!recipients.length) {
+			return;
+		}
+		const text = markdownToTelegramHtml(hint.text);
+		for (const chatId of recipients) {
+			this._main.send({ chatId, text }).then(
+				delivery => { if (!delivery.ok) { vibeLog.warn('Telegram', `proactive hint not delivered: ${delivery.error ?? 'причина неизвестна'}`); } },
+				err => vibeLog.warn('Telegram', `proactive hint send failed: ${err instanceof Error ? err.message : String(err)}`),
 			);
 		}
 	}

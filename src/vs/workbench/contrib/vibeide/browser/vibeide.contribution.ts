@@ -838,6 +838,9 @@ import './vibeSubagentIsolationRuntime.js';
 // VibeIDE: Background agent runtime — fork/spawn + JSON-line stdout protocol driving lifecycle FSM (§ L884)
 import './vibeBackgroundAgentRuntime.js';
 
+// VibeIDE: Проактивный агент между сессиями — подсказка «что можно сделать дальше» по неактивному треду (DIGEST-1201)
+import './vibeProactiveAgentContribution.js';
+
 // VibeIDE: Roadmap-agent executor — delegate-to-subagent pipeline driving transitionLoop FSM (§ L885)
 import './vibeRoadmapAgentExecutor.js';
 
