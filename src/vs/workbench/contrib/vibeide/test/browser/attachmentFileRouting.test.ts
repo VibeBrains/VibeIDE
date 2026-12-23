@@ -56,6 +56,7 @@ suite('attachment file routing (drop и скрепка)', () => {
 	const byBucket = (routed: object): Record<string, string[]> => ({
 		images: namesIn(routed, 'images'),
 		pdfs: namesIn(routed, 'pdfs'),
+		office: namesIn(routed, 'office'),
 		texts: namesIn(routed, 'texts'),
 		archives: namesIn(routed, 'archives'),
 		binaries: namesIn(routed, 'binaries'),
@@ -93,18 +94,22 @@ suite('attachment file routing (drop и скрепка)', () => {
 		assert.strictEqual(r.images[0].type, 'image/jpeg');
 	});
 
-	test('неизвестное расширение уходит в unsupported с именем для видимой ошибки', async () => {
+	test('docx с PK уходит в office, неизвестный exe — в unsupported с именем для видимой ошибки', async () => {
 		const exe = f('setup.exe', '');
-		const doc = f('notes.docx', 'application/octet-stream');
+		const doc = fbytes('notes.docx', 'application/octet-stream', ZIP);
 		const r = await routeAttachmentFiles([exe, doc]);
 		assert.strictEqual(r.images.length, 0);
 		assert.strictEqual(r.pdfs.length, 0);
-		assert.strictEqual(r.unsupported.length, 2);
+		assert.strictEqual(r.office.length, 1);
+		assert.strictEqual(r.office[0], doc);
+		assert.strictEqual(r.archives.length, 0, 'офисный документ не должен попадать в архивы');
+		assert.strictEqual(r.unsupported.length, 1);
 		assert.strictEqual(r.unsupported[0], exe);
 		const msg = unsupportedAttachmentsMessage(r.unsupported);
 		assert.ok(msg.startsWith('Неподдерживаемый тип файла:'), 'заголовок ошибки');
-		assert.ok(msg.includes('setup.exe') && msg.includes('notes.docx'), 'сообщение называет оба файла');
+		assert.ok(msg.includes('setup.exe'), 'сообщение называет неподдержанный файл');
 		assert.ok(msg.includes('Прикреплять можно изображения (PNG, JPEG, WebP, GIF, SVG) и PDF'), 'перечень поддерживаемых типов');
+		assert.ok(msg.includes('docx, xlsx, pptx'), 'офисные документы упомянуты в перечне');
 	});
 
 	test('типизированный image/* вне allow-list роутится в images — ошибку даст validate', async () => {
@@ -125,10 +130,11 @@ suite('attachment file routing (drop и скрепка)', () => {
 	test('README.md с пустым MIME и текстовым содержимым уходит в texts, unsupported пуст', async () => {
 		const readme = fbytes('README.md', '', textBytes('# VibeIDE\n\nattach me\n'));
 		const r = await routeAttachmentFiles([readme]);
-		assert.deepStrictEqual(Object.keys(r).sort(), ['archives', 'binaries', 'images', 'pdfs', 'texts', 'unsupported'], 'ровно бакеты нового контракта');
+		assert.deepStrictEqual(Object.keys(r).sort(), ['archives', 'binaries', 'images', 'office', 'pdfs', 'texts', 'unsupported'], 'ровно бакеты нового контракта');
 		assert.deepStrictEqual(byBucket(r), {
 			images: [],
 			pdfs: [],
+			office: [],
 			texts: ['README.md'],
 			archives: [],
 			binaries: [],
@@ -143,6 +149,7 @@ suite('attachment file routing (drop и скрепка)', () => {
 		assert.deepStrictEqual(byBucket(r), {
 			images: [],
 			pdfs: [],
+			office: [],
 			texts: ['app.log', 'settings.ini'],
 			archives: [],
 			binaries: [],
@@ -156,6 +163,7 @@ suite('attachment file routing (drop и скрепка)', () => {
 		assert.deepStrictEqual(byBucket(r), {
 			images: [],
 			pdfs: [],
+			office: [],
 			texts: ['notes'],
 			archives: [],
 			binaries: [],
@@ -172,6 +180,7 @@ suite('attachment file routing (drop и скрепка)', () => {
 		assert.deepStrictEqual(byBucket(r), {
 			images: [],
 			pdfs: [],
+			office: [],
 			texts: [],
 			archives: ['bundle.zip', 'bundle.7z', 'bundle.rar', 'bundle.tar'],
 			binaries: [],
@@ -186,6 +195,7 @@ suite('attachment file routing (drop и скрепка)', () => {
 		assert.deepStrictEqual(byBucket(r), {
 			images: [],
 			pdfs: [],
+			office: [],
 			texts: [],
 			archives: [],
 			binaries: ['setup.exe', 'firmware'],
@@ -199,6 +209,7 @@ suite('attachment file routing (drop и скрепка)', () => {
 		assert.deepStrictEqual(byBucket(r), {
 			images: [],
 			pdfs: [],
+			office: [],
 			texts: [],
 			archives: [],
 			binaries: ['photo.png'],

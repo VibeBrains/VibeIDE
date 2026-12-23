@@ -20,6 +20,7 @@
  */
 
 import { ArchiveInspection } from './archiveInspector.js';
+import { extractOfficeDocumentText } from './officeDocumentText.js';
 import { isInjectionWarning, SanitizeFn } from './retrievedContextGuard.js';
 
 /** Сколько байт файла читается в текст: больше в промпт всё равно не влезет */
@@ -29,7 +30,7 @@ export const ATTACHMENT_PROMPT_CHARS_PER_FILE = 100_000;
 /** Кап текста всех вложений одного сообщения */
 export const ATTACHMENT_PROMPT_CHARS_PER_MESSAGE = 200_000;
 
-export type ChatFileAttachmentKind = 'text' | 'archive' | 'binary';
+export type ChatFileAttachmentKind = 'text' | 'office' | 'archive' | 'binary';
 
 /**
  * Вложение, которое не картинка и не PDF. `text` заполнен у `kind: 'text'` и у архива, который
@@ -210,6 +211,24 @@ export async function createChatFileAttachment(input: ChatFileAttachmentInput, a
 	if (input.kind === 'archive') {
 		return inspectArchiveAttachment(base, input.file, archiveInspector);
 	}
+	if (input.kind === 'office') {
+		try {
+			const bytes = new Uint8Array(await input.file.arrayBuffer());
+			const result = await extractOfficeDocumentText(bytes, input.file.name);
+			if ('error' in result) {
+				return { ...base, error: result.error };
+			}
+			return {
+				...base,
+				text: result.text,
+				truncated: result.truncated || undefined,
+				warnings: result.truncated ? ['Документ обрезан: показана только часть содержимого'] : undefined,
+			};
+		} catch (error: unknown) {
+			const reason = (error as { message?: string } | null)?.message;
+			return { ...base, error: `не удалось прочитать документ: ${reason ?? 'неизвестная ошибка'}` };
+		}
+	}
 	if (input.kind !== 'text') {
 		return base;
 	}
@@ -257,6 +276,9 @@ function formatSize(size: number): string {
 
 /** Почему содержимого нет — одной фразой, без «тишины» и без ложной ошибки */
 function absenceReason(file: ChatFileAttachment): string {
+	if (file.kind === 'office') {
+		return 'the document text was not read into this prompt (see the error above)';
+	}
 	if (file.kind !== 'archive') {
 		return 'the file is not text, so its bytes were not read into this prompt';
 	}
@@ -268,7 +290,7 @@ function absenceReason(file: ChatFileAttachment): string {
 /** Строка-манифест: что за файл, сколько весит, почему содержимого нет и о чём предупредили */
 function manifestOf(file: ChatFileAttachment): string {
 	const parts: string[] = [];
-	parts.push(file.kind === 'archive' ? 'Archive' : 'Binary file');
+	parts.push(file.kind === 'archive' ? 'Archive' : file.kind === 'office' ? 'Office document' : 'Binary file');
 	parts.push(`"${file.filename}"`);
 	if (file.format) {
 		parts.push(`format: ${file.format}`);
@@ -291,9 +313,9 @@ interface RenderedBody {
 }
 
 function renderBody(file: ChatFileAttachment, perFile: number, budget: number, sanitize: SanitizeFn | undefined): RenderedBody {
-	// Текст есть у `text` всегда и у архива — когда осмотр вернул текстовые члены. Бинарник и
-	// неосмотренный архив остаются манифестом: сырые байты в промпт не идут.
-	const hasBody = file.kind === 'text' || (file.kind === 'archive' && file.text !== undefined);
+	// Текст есть у `text` всегда, у офисного документа — после разбора, у архива — когда осмотр вернул
+	// текстовые члены. Бинарник и неосмотренный архив остаются манифестом: сырые байты в промпт не идут.
+	const hasBody = file.kind === 'text' || file.kind === 'office' || (file.kind === 'archive' && file.text !== undefined);
 	if (!hasBody || file.text === undefined) {
 		return { body: manifestOf(file), used: 0, tainted: false, truncated: false };
 	}

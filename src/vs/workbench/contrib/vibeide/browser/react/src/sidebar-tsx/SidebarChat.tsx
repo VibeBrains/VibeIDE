@@ -1554,7 +1554,8 @@ const FileAttachmentList: React.FC<{
 		>
 			{attachments.map(attachment => {
 				const failed = attachment.error !== undefined;
-				const detail = attachment.error ?? `${formatAttachmentSize(attachment.size)}${attachment.format ? ` · ${attachment.format}` : ''}${attachment.truncated ? ' · обрезано' : ''}`;
+				const warning = attachment.warnings && attachment.warnings.length > 0 ? attachment.warnings.join('; ') : undefined;
+				const detail = attachment.error ?? warning ?? `${formatAttachmentSize(attachment.size)}${attachment.format ? ` · ${attachment.format}` : ''}${attachment.truncated ? ' · обрезано' : ''}`;
 				return (
 					<div
 						key={attachment.id}
@@ -1670,18 +1671,19 @@ export const VibeChatArea: React.FC<VibeideChatAreaProps> = ({
 		if (routed.pdfs.length > 0 && onPDFDrop) {
 			onPDFDrop(routed.pdfs);
 		}
-		// text/archive/binary — не «всё остальное», а отдельный маршрут: текст доедет до промпта
-		// содержимым, архив и бинарник — манифестом. Наружу отдаём входы для createChatFileAttachments:
-		// читает файл и применяет капы тот, кто владеет состоянием чипов.
+		// text/office/archive/binary — не «всё остальное», а отдельный маршрут: текст и офисный
+		// документ доедут до промпта содержимым, архив и бинарник — манифестом. Наружу отдаём входы
+		// для createChatFileAttachments: читает файл и применяет капы тот, кто владеет состоянием чипов.
 		const generic: ChatFileAttachmentInput[] = [
 			...routed.texts.map(file => ({ file, kind: 'text' as const, sourcePath: sourcePaths.get(file) })),
+			...routed.office.map(file => ({ file, kind: 'office' as const, sourcePath: sourcePaths.get(file) })),
 			...routed.archives.map(file => ({ file, kind: 'archive' as const, sourcePath: sourcePaths.get(file) })),
 			...routed.binaries.map(file => ({ file, kind: 'binary' as const, sourcePath: sourcePaths.get(file) })),
 		];
 		if (generic.length > 0 && onFilesDrop) {
 			await onFilesDrop(generic);
 		}
-		// Тост — только про файлы, о которых нечего сказать: текст, архив и бинарник теперь поддержаны
+		// Тост — только про файлы, о которых нечего сказать: текст, офисный документ, архив и бинарник теперь поддержаны
 		if (routed.unsupported.length > 0) {
 			notifyUnsupportedFiles(routed.unsupported);
 		}

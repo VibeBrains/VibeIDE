@@ -11,6 +11,7 @@
 // common/chatFileAttachments.ts).
 
 import { stripAnsiEscapeSequences } from '../common/chatFileAttachments.js';
+import { isOfficeZip, officeDocumentKindFromFilename } from '../common/officeDocumentText.js';
 
 /** Сколько байт начала файла читается, чтобы принять решение по содержимому */
 export const ATTACHMENT_SNIFF_BYTES = 8 * 1024;
@@ -94,6 +95,8 @@ const DISALLOWED_CONTROLS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
 export interface RoutedAttachmentFiles {
 	images: File[];
 	pdfs: File[];
+	/** офисные документы (docx/xlsx/pptx): текст и таблицы разбираются без сети */
+	office: File[];
 	/** текстовые файлы: их содержимое доедет до промпта (с капами) */
 	texts: File[];
 	/** архивы: принимаются манифестом, распаковки в этой порции нет */
@@ -181,6 +184,13 @@ interface Classification {
 
 /** Решение по одному файлу: сначала содержимое, потом тип/расширение, в конце — unsupported */
 function classify(file: File, sample: Uint8Array, truncated: boolean, mime: string): Classification {
+	// 0. Офисные документы — те же zip, но разбираются как документ, а не как архив
+	if (matches(sample, { format: 'zip', bytes: [0x50, 0x4B, 0x03, 0x04] })) {
+		if (officeDocumentKindFromFilename(file.name) !== undefined || isOfficeZip(sample)) {
+			return { bucket: 'office' };
+		}
+	}
+
 	// 1. Архивы и бинарники по сигнатуре: содержимое сильнее расширения
 	for (const signature of ARCHIVE_SIGNATURES) {
 		if (matches(sample, signature)) {
@@ -242,7 +252,7 @@ async function readSample(file: File): Promise<{ sample: Uint8Array; truncated: 
  * Асинхронный, потому что решение принимается по первым 8 KiB содержимого.
  */
 export async function routeAttachmentFiles(files: File[]): Promise<RoutedAttachmentFiles> {
-	const result: RoutedAttachmentFiles = { images: [], pdfs: [], texts: [], archives: [], binaries: [], unsupported: [] };
+	const result: RoutedAttachmentFiles = { images: [], pdfs: [], office: [], texts: [], archives: [], binaries: [], unsupported: [] };
 	for (const file of files) {
 		const { sample, truncated } = await readSample(file);
 		const mime = resolveAttachmentMime(file);
@@ -263,5 +273,5 @@ export async function routeAttachmentFiles(files: File[]): Promise<RoutedAttachm
 /** Текст видимой ошибки для неподдержанных файлов (русский, с именами) */
 export function unsupportedAttachmentsMessage(files: File[]): string {
 	const names = files.map(f => f.name).join(', ');
-	return `Неподдерживаемый тип файла: ${names}. Прикреплять можно изображения (PNG, JPEG, WebP, GIF, SVG) и PDF, текстовые файлы (код, .md, .log, .ini и другие) и архивы (zip, 7z, rar, tar, gzip)`;
+	return `Неподдерживаемый тип файла: ${names}. Прикреплять можно изображения (PNG, JPEG, WebP, GIF, SVG) и PDF, текстовые файлы (код, .md, .log, .ini и другие), офисные документы Word/Excel/PowerPoint (docx, xlsx, pptx) и архивы (zip, 7z, rar, tar, gzip)`;
 }
