@@ -20,6 +20,7 @@ import { TestContextService } from '../../../../test/common/workbenchTestService
 import { VibePipelineService } from '../../browser/vibePipelineService.js';
 import { IVibeDynamicProvidersService } from '../../browser/vibeDynamicProvidersService.js';
 import { IVibeVerifyGateService } from '../../browser/vibeVerifyGateService.js';
+import { vibeLog } from '../../common/vibeLog.js';
 import { IAuditLogService, AuditEvent } from '../../common/auditLogService.js';
 import { IVibeHooksService } from '../../common/hooks/vibeHookTypes.js';
 import { parsePipelineRunJournal } from '../../common/pipeline/pipelineRunJournal.js';
@@ -178,6 +179,10 @@ suite('VibePipelineService — переходы шагов', () => {
 
 	const disposables = ensureNoDisposablesAreLeakedInTestSuite();
 
+	// Переходы пишут в журнал пайплайна, а консоль в тестах должна молчать
+	setup(() => vibeLog.configure({ enabled: false }));
+	teardown(() => vibeLog.configure({ enabled: true }));
+
 	async function runFlow(pipeline: object, answers: Record<string, ScriptedAnswer[]>) {
 		const fileService = disposables.add(new FileService(new NullLogService()));
 		disposables.add(fileService.registerProvider(Schemas.file, disposables.add(new AtomicInMemoryProvider())));
@@ -209,13 +214,13 @@ suite('VibePipelineService — переходы шагов', () => {
 		const pipeline = {
 			id: 'loop', steps: [
 				{ role: 'code-reviewer', id: 'review', task: 'Проверь', to: [{ step: 'fix', when: 'есть замечания' }] },
-				{ role: 'coder', id: 'fix', task: 'Исправь', to: [{ step: 'review', when: 'нужна повторная проверка', max: 2 }] },
+				{ role: 'implement-step', id: 'fix', task: 'Исправь', to: [{ step: 'review', when: 'нужна повторная проверка', max: 2 }] },
 				{ role: 'qa', id: 'qa', task: 'Запусти тесты' },
 			],
 		};
 		const { result, subagents, audit, record } = await runFlow(pipeline, {
 			'code-reviewer': [{ summary: 'есть замечания', artifacts: ['src/a.ts'] }, { summary: 'замечаний нет', artifacts: [] }],
-			coder: [{ summary: 'исправил', artifacts: ['src/a.ts'] }, { summary: 'исправил ещё', artifacts: ['src/a.ts'] }],
+			'implement-step': [{ summary: 'исправил', artifacts: ['src/a.ts'] }, { summary: 'исправил ещё', artifacts: ['src/a.ts'] }],
 			qa: [{ summary: 'тесты зелёные', artifacts: [] }],
 			critic: [
 				{ summary: 'ВЕРДИКТ 1: да', artifacts: [] },
@@ -238,7 +243,7 @@ suite('VibePipelineService — переходы шагов', () => {
 			outcomes: result.outcomes.length,
 		}, {
 			completed: true,
-			order: ['code-reviewer', 'coder', 'code-reviewer', 'coder', 'qa'],
+			order: ['code-reviewer', 'implement-step', 'code-reviewer', 'implement-step', 'qa'],
 			visits: [2, 2, 1],
 			transitions: 2,
 			audit: [
@@ -256,7 +261,7 @@ suite('VibePipelineService — переходы шагов', () => {
 		const pipeline = {
 			id: 'loop', steps: [
 				{ role: 'planner', id: 'plan', task: 'Спланируй', to: [{ step: 3, when: 'нужно сразу к qa' }] },
-				{ role: 'coder', task: 'Напиши код' },
+				{ role: 'implement-step', task: 'Напиши код' },
 				{ role: 'qa', task: 'Запусти тесты' },
 			],
 		};
@@ -279,7 +284,7 @@ suite('VibePipelineService — переходы шагов', () => {
 		}, {
 			completed: true,
 			steps: ['planner', 'qa'],
-			skipped: { role: 'coder', step: 2, status: 'skipped', summary: 'Пропущен: переход шага 1 к шагу 3', artifacts: [], skippedByTransition: true },
+			skipped: { role: 'implement-step', step: 2, status: 'skipped', summary: 'Пропущен: переход шага 1 к шагу 3', artifacts: [], skippedByTransition: true },
 			qaHearsSkipped: false,
 			qaFiles: ['docs/plan.md'],
 			visits: [1, 0, 1],

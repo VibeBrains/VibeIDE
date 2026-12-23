@@ -108,7 +108,7 @@ export interface IVibeSubagentRegistryService {
 export const BUILT_IN_PRESETS: SubagentPreset[] = [
 	{
 		type: 'explore',
-		displayName: 'Explore',
+		displayName: 'Разведчик',
 		systemAppendix: [
 			'You are an explore subagent. Your ONLY job is to read the codebase and produce a structured report.',
 			'You MUST NOT write or modify any files.',
@@ -122,7 +122,7 @@ export const BUILT_IN_PRESETS: SubagentPreset[] = [
 	},
 	{
 		type: 'implement-step',
-		displayName: 'Implement Step',
+		displayName: 'Исполнитель шага',
 		systemAppendix: [
 			'You are an implement-step subagent. Your job is to implement ONE clearly-defined plan step.',
 			'You may read and write files and run terminal commands.',
@@ -137,7 +137,7 @@ export const BUILT_IN_PRESETS: SubagentPreset[] = [
 	},
 	{
 		type: 'recover-or-skip',
-		displayName: 'Recover or Skip',
+		displayName: 'Восстановление или пропуск',
 		systemAppendix: [
 			'You are a recover-or-skip subagent. A previous step has failed. Your job is to diagnose the failure.',
 			'You may run read-only commands and limited terminal diagnostics.',
