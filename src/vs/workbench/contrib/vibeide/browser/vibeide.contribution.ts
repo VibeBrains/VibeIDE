@@ -630,6 +630,9 @@ import './vibeProvidersDiagnosticContribution.js';
 // VibeIDE: Config Guard diagnostic command (show findings from .vibe/providers.json & mcp.json scans)
 import './vibeConfigGuardDiagnosticContribution.js';
 
+// VibeIDE: proxy/TLS diagnostics command — inherited proxy/TLS settings and one connection probe
+import './vibeProxyTlsDiagnosticContribution.js';
+
 // VibeIDE: Tool-call format indicator statusbar (native FC vs XML fallback + auto-downgrade reason)
 import './vibeStatusBarToolFormat.js';
 

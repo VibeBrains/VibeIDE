@@ -6,8 +6,10 @@
 
 import { vibeLog } from '../../common/vibeLog.js';
 import { traceSendEvent } from '../../common/llmSendTrace.js';
+import { readInheritedProxyTlsEnv } from '../../common/proxyTlsDiagnostics.js';
+import type { ProxyTlsMainSnapshot, ProxyTlsProbeResult } from '../../common/proxyTlsDiagnostics.js';
 import * as tls from 'tls';
-import { Agent, ProxyAgent, buildConnector, setGlobalDispatcher, type Dispatcher } from 'undici';
+import { Agent, ProxyAgent, buildConnector, fetch as undiciFetch, setGlobalDispatcher, type Dispatcher } from 'undici';
 import { SocksClient } from 'socks';
 
 /**
@@ -55,6 +57,75 @@ export const getDispatcherDiagnostics = (): { id: number; ageMs: number; initial
 	initialized: _initialized,
 	proxy: _proxyUrl ? redactProxyUrl(_proxyUrl) : undefined,
 });
+
+/**
+ * Снимок для диагностики прокси и TLS: что унаследовано процессом, сколько CA в доверии,
+ * какой диспетчер сейчас живёт. Явных `minVersion`/`rejectUnauthorized` в коде нет — так и пишем.
+ */
+export const getProxyTlsMainSnapshot = (): ProxyTlsMainSnapshot => {
+	const bundledCaCount = tls.rootCertificates.length;
+	const totalCaCount = collectCAs().length;
+	return {
+		env: readInheritedProxyTlsEnv(process.env),
+		bundledCaCount,
+		systemCaCount: Math.max(0, totalCaCount - bundledCaCount),
+		dispatcher: getDispatcherDiagnostics(),
+		tlsMinVersionConfigured: false,
+		tlsRejectUnauthorizedConfigured: false,
+		nodeVersion: process.versions.node,
+	};
+};
+
+/** Убрать из текста ошибки логин и пароль прокси, если стек их процитировал */
+const scrubProxySecrets = (message: string, proxyUrl: string): string => {
+	let out = message;
+	try {
+		const url = new URL(proxyUrl);
+		out = out.split(proxyUrl).join(redactProxyUrl(proxyUrl));
+		for (const raw of [url.username, url.password]) {
+			if (!raw) { continue; }
+			let decoded = raw;
+			try { decoded = decodeURIComponent(raw); } catch { /* строка и так пригодна */ }
+			for (const secret of new Set([raw, decoded])) {
+				out = out.split(secret).join('***');
+			}
+		}
+	} catch {
+		// Неразобранный URL целиком заменяем на безопасную метку
+		out = out.split(proxyUrl).join('(некорректный URL)');
+	}
+	return out;
+};
+
+/**
+ * Проверить соединение с целью тем же путём, что и трафик LLM: напрямую или через прокси,
+ * с доверием встроенным и системным CA. Возвращает только итог; версию TLS и кривую сертификата не раскрывает.
+ */
+export const probeProxyTls = async (targetUrl: string, proxyUrl: string | undefined): Promise<ProxyTlsProbeResult> => {
+	const startedAt = Date.now();
+	const effectiveProxy = proxyUrl && proxyUrl.trim() ? proxyUrl.trim() : undefined;
+	const dispatcher = createProxyDispatcher(effectiveProxy, 'proxy-tls-diagnostic');
+	try {
+		const response = await undiciFetch(targetUrl, {
+			method: 'HEAD',
+			redirect: 'manual',
+			dispatcher,
+			signal: AbortSignal.timeout(10_000),
+		});
+		try { await response.body?.cancel(); } catch { /* тело HEAD пустое */ }
+		return { targetUrl, ok: true, status: response.status, elapsedMs: Date.now() - startedAt };
+	} catch (e) {
+		const message = e instanceof Error ? e.message : String(e);
+		return {
+			targetUrl,
+			ok: false,
+			error: effectiveProxy ? scrubProxySecrets(message, effectiveProxy) : message,
+			elapsedMs: Date.now() - startedAt,
+		};
+	} finally {
+		try { await dispatcher.close(); } catch { /* уже закрыт */ }
+	}
+};
 
 /** Strip credentials from a proxy URL so it is safe to log. Falls back to a scheme-only hint. */
 const redactProxyUrl = (url: string): string => {

@@ -58,6 +58,7 @@ suite('VibeAcpSessionsService — проводка правок на разбо�
 				settleWritten: async (_sessionId: string, written: string) => { calls.push(`written ${written}`); },
 				forget: (sessionId: string) => { calls.push(`forget ${sessionId}`); },
 			} as never,
+			{ confirm: async () => ({ confirmed: true }) } as never,
 		));
 		return { service, events, calls, settled, remembered };
 	}

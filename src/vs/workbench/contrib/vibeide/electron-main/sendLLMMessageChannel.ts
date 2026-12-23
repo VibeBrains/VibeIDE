@@ -14,7 +14,8 @@ import { EventLLMMessageOnTextParams, EventLLMMessageOnErrorParams, EventLLMMess
 import { sendLLMMessage } from './llmMessage/sendLLMMessage.js';
 import { IMetricsService } from '../common/metricsService.js';
 import { sendLLMMessageToProviderImplementation, clearProviderClientCaches } from './llmMessage/sendLLMMessage.impl.js';
-import { getDispatcherDiagnostics } from './llmMessage/systemCAFetch.js';
+import { getDispatcherDiagnostics, getProxyTlsMainSnapshot, probeProxyTls } from './llmMessage/systemCAFetch.js';
+import type { ProxyTlsProbeRequest } from '../common/proxyTlsDiagnostics.js';
 import { getNormalizeCounters, getNormalizeCountersByModel, resetNormalizeCounters } from '../common/xmlToolNormalize.js';
 import { traceSendEvent, getSendTrace, clearSendTrace } from '../common/llmSendTrace.js';
 
@@ -113,6 +114,15 @@ export class LLMMessageChannel implements IServerChannel {
 			}
 			else if (command === 'clearSendTrace') {
 				clearSendTrace();
+			}
+			else if (command === 'getProxyTlsDiagnostics') {
+				// Diagnostic: what the main process inherited for proxy/TLS plus live dispatcher state.
+				return getProxyTlsMainSnapshot() as T;
+			}
+			else if (command === 'probeProxyTls') {
+				// Diagnostic: attempt one target through the same dispatcher path as LLM traffic.
+				const request = params as ProxyTlsProbeRequest;
+				return await probeProxyTls(request.targetUrl, request.proxyUrl) as T;
 			}
 			else {
 				throw new Error(`VibeIDE sendLLM: command "${command}" not recognized.`);

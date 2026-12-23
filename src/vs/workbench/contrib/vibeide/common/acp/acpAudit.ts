@@ -21,6 +21,7 @@
 import { AuditEvent } from '../auditLogService.js';
 import { redactStreamForAudit } from '../commandsAuditPrivacy.js';
 import { AcpCompactionStatus, AcpNoticeSeverity, AcpReconnectMode, AcpToolStatus, IAcpDiff } from './acpProtocol.js';
+import { AcpGrant, AcpPermissionMode } from './acpPermissionPolicy.js';
 
 /** Longest guest-written text kept. Beyond this a title is a payload, not a label. */
 const MAX_TEXT_LEN = 200;
@@ -73,6 +74,38 @@ export interface IAcpPermissionAuditInput extends IAcpAuditScope {
 }
 
 export type AcpSessionPhase = 'started' | 'ended' | 'failed' | 'reconnected';
+
+/**
+ * Расширение прав гостя: человек выдал разрешение на сессию или расширил режим.
+ * Это отдельная запись, а не повтор ответа на вопрос: по аудиту должно быть видно, когда
+ * границы стали шире и кто их расширил.
+ */
+export type AcpPermissionExpansion =
+	| {
+		readonly kind: 'grant';
+		readonly grant: AcpGrant;
+		readonly toolCallId?: string;
+		readonly title?: string;
+		readonly toolKind?: string;
+	}
+	| {
+		readonly kind: 'mode';
+		readonly mode: AcpPermissionMode;
+		readonly previousMode: AcpPermissionMode;
+	};
+
+export interface IAcpPermissionExpansionAuditInput extends IAcpAuditScope {
+	readonly expansion: AcpPermissionExpansion;
+}
+
+export type AcpTrustOutcome = 'granted' | 'refused';
+
+/** Доверие к запуску агента из `.vibe/agents.json`: кто одобрил и что именно запускается. */
+export interface IAcpTrustAuditInput {
+	readonly agentId: string;
+	readonly fingerprint: string;
+	readonly outcome: AcpTrustOutcome;
+}
 
 export interface IAcpSessionAuditInput extends IAcpAuditScope {
 	readonly phase: AcpSessionPhase;
@@ -146,6 +179,78 @@ export function buildAcpPermissionAudit(input: IAcpPermissionAuditInput, ts: num
 			...(input.name ? { name: input.name } : {}),
 			...(title ? { title } : {}),
 			...(input.toolKind ? { toolKind: input.toolKind } : {}),
+		},
+	};
+}
+
+const PERMISSION_MODE_RANK: Readonly<Record<AcpPermissionMode, number>> = {
+	// План и ручной режим ничего не разрешают сами; правки шире, автопилот — самый широкий.
+	plan: 0,
+	manual: 0,
+	edits: 1,
+	auto: 2,
+};
+
+/** Расширяет ли новый режим права гостя по сравнению с прежним. Сужение в аудит расширений не пишется. */
+export function isPermissionModeExpansion(previousMode: AcpPermissionMode, mode: AcpPermissionMode): boolean {
+	return PERMISSION_MODE_RANK[mode] > PERMISSION_MODE_RANK[previousMode];
+}
+
+/**
+ * Расширение прав: выданное на сессию разрешение или более широкий режим.
+ * Человек — автор расширения, поэтому запись идёт от его имени; команда и заголовок проходят
+ * те же правила, что и в ответе на вопрос (заголовок `execute` — это командная строка, его нет).
+ */
+export function buildAcpPermissionExpansionAudit(input: IAcpPermissionExpansionAuditInput, ts: number): AuditEvent {
+	const expansion = input.expansion;
+	if (expansion.kind === 'mode') {
+		return {
+			ts,
+			actor: 'human',
+			action: 'acp_permission_expansion',
+			traceId: input.sessionId,
+			ok: true,
+			meta: {
+				agentId: input.agentId,
+				kind: 'mode',
+				mode: expansion.mode,
+				previousMode: expansion.previousMode,
+			},
+		};
+	}
+	const title = expansion.title ? auditableTitle(expansion.title, expansion.toolKind ?? '') : undefined;
+	const grant = expansion.grant;
+	return {
+		ts,
+		actor: 'human',
+		action: 'acp_permission_expansion',
+		traceId: input.sessionId,
+		...(expansion.toolCallId ? { toolCallId: expansion.toolCallId } : {}),
+		ok: true,
+		meta: {
+			agentId: input.agentId,
+			kind: 'grant',
+			grantKind: grant.kind,
+			...(grant.kind === 'tool' ? { tool: grant.tool } : {}),
+			...(grant.kind === 'command' ? { prefix: grant.prefix } : {}),
+			...(grant.kind === 'folder' ? { folder: grant.folder } : {}),
+			...(title ? { title } : {}),
+			...(expansion.toolKind ? { toolKind: expansion.toolKind } : {}),
+		},
+	};
+}
+
+/** Доверие к запуску: кто-то человек подтвердил или отказал, отпечаток launch-формы — коротко. */
+export function buildAcpTrustAudit(input: IAcpTrustAuditInput, ts: number): AuditEvent {
+	return {
+		ts,
+		actor: 'human',
+		action: 'acp_trust',
+		ok: input.outcome === 'granted',
+		meta: {
+			agentId: input.agentId,
+			outcome: input.outcome,
+			fingerprint: input.fingerprint.slice(0, 8),
 		},
 	};
 }

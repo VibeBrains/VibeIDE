@@ -5,7 +5,7 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { buildAcpCompactionAudit, buildAcpNoticeAudit, buildAcpPermissionAudit, buildAcpSessionAudit, buildAcpToolCallAudit, permissionOutcomeOf } from '../../common/acp/acpAudit.js';
+import { buildAcpCompactionAudit, buildAcpNoticeAudit, buildAcpPermissionAudit, buildAcpPermissionExpansionAudit, buildAcpSessionAudit, buildAcpToolCallAudit, buildAcpTrustAudit, isPermissionModeExpansion, permissionOutcomeOf } from '../../common/acp/acpAudit.js';
 
 suite('acpAudit — гостевой агент в журнале аудита', () => {
 
@@ -51,6 +51,45 @@ suite('acpAudit — гостевой агент в журнале аудита',
 			секрет: { title: '[REDACTED LINE]', toolKind: 'fetch', status: 'failed' },
 			длинный: 201,
 		});
+	});
+
+	test('расширение прав: постоянное разрешение и более широкий режим — отдельные записи, сужение не пишется', () => {
+		assert.deepStrictEqual([
+			isPermissionModeExpansion('manual', 'edits'),
+			isPermissionModeExpansion('edits', 'auto'),
+			isPermissionModeExpansion('auto', 'edits'),
+			isPermissionModeExpansion('manual', 'plan'),
+		], [true, true, false, false]);
+		assert.deepStrictEqual([
+			buildAcpPermissionExpansionAudit({
+				...scope,
+				expansion: { kind: 'grant', grant: { kind: 'command', prefix: 'npm test' }, toolCallId: 'call-9', title: 'npm test', toolKind: 'execute' },
+			}, 7),
+			buildAcpPermissionExpansionAudit({
+				...scope,
+				expansion: { kind: 'mode', mode: 'auto', previousMode: 'edits' },
+			}, 8),
+		], [
+			{
+				ts: 7, actor: 'human', action: 'acp_permission_expansion', traceId: 's-1', toolCallId: 'call-9', ok: true,
+				meta: { agentId: 'claude', kind: 'grant', grantKind: 'command', prefix: 'npm test', toolKind: 'execute' },
+			},
+			{
+				ts: 8, actor: 'human', action: 'acp_permission_expansion', traceId: 's-1', ok: true,
+				meta: { agentId: 'claude', kind: 'mode', mode: 'auto', previousMode: 'edits' },
+			},
+		]);
+	});
+
+	test('доверие к запуску: человек одобрил или отказал, отпечаток записан коротко', () => {
+		const fingerprint = '0123456789abcdef0123456789abcdef';
+		assert.deepStrictEqual([
+			buildAcpTrustAudit({ agentId: 'claude', fingerprint, outcome: 'granted' }, 1),
+			buildAcpTrustAudit({ agentId: 'claude', fingerprint, outcome: 'refused' }, 2),
+		], [
+			{ ts: 1, actor: 'human', action: 'acp_trust', ok: true, meta: { agentId: 'claude', outcome: 'granted', fingerprint: '01234567' } },
+			{ ts: 2, actor: 'human', action: 'acp_trust', ok: false, meta: { agentId: 'claude', outcome: 'refused', fingerprint: '01234567' } },
+		]);
 	});
 
 	test('ответ человека читается по виду варианта, а не по факту выбора', () => {

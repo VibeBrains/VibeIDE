@@ -8,6 +8,7 @@ import { createDecorator } from '../../../../platform/instantiation/common/insta
 import { ServiceSendLLMMessageParams, ServiceModelListParams, OllamaModelResponse, OpenaiCompatibleModelResponse } from './sendLLMMessageTypes.js';
 import { NormalizeCounterKey } from './xmlToolNormalize.js';
 import type { LlmSendTraceEvent } from './llmSendTrace.js';
+import type { ProxyTlsMainSnapshot, ProxyTlsProbeRequest, ProxyTlsProbeResult } from './proxyTlsDiagnostics.js';
 
 // Реализация — `electron-browser/sendLLMMessageService.ts`: класс держит `IMainProcessService`
 // (канал `vibeide-channel-llmMessage`), запрещённый и в `common/**`, и в `browser/**`.
@@ -38,6 +39,10 @@ export interface ILLMMessageService {
 	getSendTrace: () => Promise<readonly LlmSendTraceEvent[]>;
 	/** Diagnostic: empty the send-path trace ring. */
 	clearSendTrace: () => Promise<void>;
+	/** Diagnostic: inherited proxy/TLS environment, CA counts and live dispatcher state from main. */
+	getProxyTlsDiagnostics: () => Promise<ProxyTlsMainSnapshot>;
+	/** Diagnostic: try reaching the target through the LLM proxy path and report only the outcome. */
+	probeProxyTls: (params: ProxyTlsProbeRequest) => Promise<ProxyTlsProbeResult>;
 }
 
 /** Live shared-dispatcher generation snapshot — see `getDispatcherDiagnostics` in systemCAFetch. */

@@ -43,6 +43,7 @@ import { CODE_MODE_SETTING_ENABLED } from '../common/codeMode/codeMode.js';
 import { TOOL_SEARCH_SETTING, TOOL_SEARCH_THRESHOLD_CHARS_SETTING, toolSearchModeOf, toolSearchThresholdCharsOf } from '../common/toolSearchConfiguration.js';
 import { NormalizeCounterKey } from '../common/xmlToolNormalize.js';
 import type { LlmSendTraceEvent } from '../common/llmSendTrace.js';
+import type { ProxyTlsMainSnapshot, ProxyTlsProbeRequest, ProxyTlsProbeResult } from '../common/proxyTlsDiagnostics.js';
 import { ILLMMessageService, TransportDiagnostics } from '../common/sendLLMMessageService.js';
 import { withBuiltinWireHints } from '../common/builtinWireHints.js';
 import { CLAUDE_THINKING_DISPLAY_SETTING, claudeThinkingDisplayOf } from '../common/wireReasoning.js';
@@ -175,6 +176,14 @@ export class LLMMessageService extends Disposable implements ILLMMessageService 
 
 	clearSendTrace(): Promise<void> {
 		return this.channel.call('clearSendTrace');
+	}
+
+	getProxyTlsDiagnostics(): Promise<ProxyTlsMainSnapshot> {
+		return this.channel.call('getProxyTlsDiagnostics');
+	}
+
+	probeProxyTls(params: ProxyTlsProbeRequest): Promise<ProxyTlsProbeResult> {
+		return this.channel.call('probeProxyTls', params);
 	}
 
 	/**

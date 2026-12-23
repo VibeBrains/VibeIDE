@@ -21,12 +21,14 @@ import { isMacintosh, isWindows } from '../../../../../base/common/platform.js';
 import { createDecorator } from '../../../../../platform/instantiation/common/instantiation.js';
 import { InstantiationType, registerSingleton } from '../../../../../platform/instantiation/common/extensions.js';
 import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
+import { IDialogService } from '../../../../../platform/dialogs/common/dialogs.js';
 import { INotificationService } from '../../../../../platform/notification/common/notification.js';
 import { AcpEvent, IAcpAgentLaunch, IAcpPermissionRequest, IAcpReconnection, IAcpSession } from '../../common/acp/acpTypes.js';
 import { AcpReconnectMode, AcpStopReason, agentCommandOf, IAcpCommand, IAcpConfigOption, IAcpDiff, IAcpInitialConfigOption, IAcpPromptCapabilities, IAcpPromptSuggestion, isCompactionSettled } from '../../common/acp/acpProtocol.js';
 import { ACP_EMBED_MAX_CHARS_DEFAULT, ACP_EMBED_MAX_CHARS_KEY, AcpContextItem, IAcpEditorState, buildAcpPromptBlocks } from '../../common/acp/acpPromptContext.js';
 import { AcpLogEntry, AcpSessionLog, IAcpSessionSnapshot } from '../../common/acp/acpSessionLog.js';
-import { buildAcpCompactionAudit, buildAcpNoticeAudit, buildAcpPermissionAudit, buildAcpSessionAudit, buildAcpToolCallAudit } from '../../common/acp/acpAudit.js';
+import { buildAcpCompactionAudit, buildAcpNoticeAudit, buildAcpPermissionAudit, buildAcpPermissionExpansionAudit, buildAcpSessionAudit, buildAcpToolCallAudit, buildAcpTrustAudit, isPermissionModeExpansion } from '../../common/acp/acpAudit.js';
+import { AGENT_TRUST_STORAGE_KEY, AcpAgentTrustStore, agentLaunchFingerprint, decodeAgentTrustStore, encodeAgentTrustStore, isAgentLaunchTrusted, withTrustedAgent } from '../../common/acp/acpAgentTrust.js';
 import { AuditEvent, IAuditLogService } from '../../common/auditLogService.js';
 import { IVibeAcpService } from '../../common/acp/vibeAcpService.js';
 import { IVibeAcpIdeMcpService } from '../../common/acp/vibeAcpIdeMcpService.js';
@@ -213,6 +215,8 @@ export class VibeAcpSessionsService extends Disposable implements IVibeAcpSessio
 	private _knownCommands: Readonly<Record<string, readonly IAcpCommand[]>>;
 	/** Настройки, выбранные человеком по каждому агенту: следующая сессия начинается с них, а не с умолчаний */
 	private _savedOptions: Readonly<Record<string, readonly IAcpInitialConfigOption[]>>;
+	/** Одобренные человеком запуски агентов: id → отпечаток команды и её окружения */
+	private _trustedAgents: AcpAgentTrustStore;
 	/** Questions withdrawn while their checkpoint was still being taken: they must not open a card afterwards */
 	private readonly _withdrawnBeforeShown = new Set<string>();
 
@@ -229,11 +233,13 @@ export class VibeAcpSessionsService extends Disposable implements IVibeAcpSessio
 		@IWorkspaceContextService private readonly _workspace: IWorkspaceContextService,
 		@IStorageService private readonly _storageService: IStorageService,
 		@IVibeAcpEditReviewService private readonly _review: IVibeAcpEditReviewService,
+		@IDialogService private readonly _dialogService: IDialogService,
 	) {
 		super();
 		this._register(this._acpService.onEvent(event => this._observe(event)));
 		this._knownCommands = parseKnownCommands(this._storageService.get(KNOWN_COMMANDS_STORAGE_KEY, StorageScope.WORKSPACE));
 		this._savedOptions = parseSavedOptions(this._storageService.get(SAVED_OPTIONS_STORAGE_KEY, StorageScope.WORKSPACE));
+		this._trustedAgents = decodeAgentTrustStore(this._storageService.get(AGENT_TRUST_STORAGE_KEY, StorageScope.WORKSPACE));
 	}
 
 	get sessions(): readonly IVibeAcpSessionView[] {
@@ -269,6 +275,7 @@ export class VibeAcpSessionsService extends Disposable implements IVibeAcpSessio
 		if (!launch) {
 			throw new Error(localize('vibeide.acp.noWorkspace', "Открытой рабочей папки нет — агенту негде работать."));
 		}
+		await this._ensureTrusted(agent, launch);
 		const ideMcp = await this._ideMcp.issue();
 		let session: IAcpSession;
 		try {
@@ -286,6 +293,7 @@ export class VibeAcpSessionsService extends Disposable implements IVibeAcpSessio
 		if (!launch) {
 			throw new Error(localize('vibeide.acp.noWorkspace', "Открытой рабочей папки нет — агенту негде работать."));
 		}
+		await this._ensureTrusted(agent, launch);
 		const ideMcp = await this._ideMcp.issue();
 		let back: IAcpReconnection;
 		try {
@@ -296,6 +304,35 @@ export class VibeAcpSessionsService extends Disposable implements IVibeAcpSessio
 		}
 		this._adopt(agent, back, ideMcp, launch.cwd);
 		return { session: back, mode: back.mode };
+	}
+
+	/**
+	 * Запуск агента — только с одобрения человека. Одобрение помнит отпечаток команды, аргументов, рабочей папки,
+	 * окружения и MCP-серверов: правка `.vibe/agents.json` меняет отпечаток, и вопрос задаётся заново.
+	 */
+	private async _ensureTrusted(agent: VibeAgentEntry, launch: IAcpAgentLaunch): Promise<void> {
+		const fingerprint = await agentLaunchFingerprint(launch);
+		if (isAgentLaunchTrusted(this._trustedAgents, agent.id, fingerprint)) {
+			return;
+		}
+		const name = agent.name ?? agent.id;
+		const args = launch.args.length > 0 ? launch.args.join(' ') : localize('vibeide.acp.trust.noArgs', "нет");
+		const envKeys = Object.keys(launch.env ?? {});
+		const mcpCount = launch.mcpServers?.length ?? 0;
+		const confirmed = await this._dialogService.confirm({
+			message: localize('vibeide.acp.trust.title', "Запустить внешнего агента «{0}»?", name),
+			detail: localize('vibeide.acp.trust.detail', "Агент запускается по описанию из agents.json и получает доступ к рабочей папке.\nКоманда: {0}\nАргументы: {1}\nРабочая папка: {2}\nПеременных окружения: {3}, MCP-серверов: {4}\nОдобрение действует, пока запуск не изменится.", launch.command, args, launch.cwd, envKeys.length, mcpCount),
+			primaryButton: localize('vibeide.acp.trust.primary', "Запустить"),
+			type: 'warning',
+		});
+		const ts = Date.now();
+		if (!confirmed.confirmed) {
+			this._audit(buildAcpTrustAudit({ agentId: agent.id, fingerprint, outcome: 'refused' }, ts));
+			throw new Error(localize('vibeide.acp.trust.refused', "Запуск агента «{0}» не одобрен.", name));
+		}
+		this._trustedAgents = withTrustedAgent(this._trustedAgents, agent.id, fingerprint, ts);
+		this._storageService.store(AGENT_TRUST_STORAGE_KEY, encodeAgentTrustStore(this._trustedAgents), StorageScope.WORKSPACE, StorageTarget.MACHINE);
+		this._audit(buildAcpTrustAudit({ agentId: agent.id, fingerprint, outcome: 'granted' }, ts));
 	}
 
 	/** A session the agent opened, taken into the list: the state the surfaces read, and the first lines of the journals */
@@ -419,11 +456,14 @@ export class VibeAcpSessionsService extends Disposable implements IVibeAcpSessio
 		const request = pending.request;
 		const optionKind = optionId ? request.options.find(option => option.optionId === optionId)?.kind : undefined;
 		// A permission for the session goes only with an allowing answer, and only if the question offered it
+		let granted = false;
 		if (grant && optionKind?.startsWith('allow') && pending.offers.some(offer => JSON.stringify(offer) === JSON.stringify(grant))) {
 			state.grants = [...state.grants, grant];
+			granted = true;
 		}
 
 		await this._acpService.answerPermission(request.requestId, optionId);
+		const ts = Date.now();
 		this._audit(buildAcpPermissionAudit({
 			agentId: state.agentId,
 			sessionId: state.sessionId,
@@ -433,7 +473,20 @@ export class VibeAcpSessionsService extends Disposable implements IVibeAcpSessio
 			toolKind: request.toolKind,
 			paths: request.paths,
 			optionKind,
-		}, Date.now()));
+		}, ts));
+		if (granted && grant) {
+			this._audit(buildAcpPermissionExpansionAudit({
+				agentId: state.agentId,
+				sessionId: state.sessionId,
+				expansion: {
+					kind: 'grant',
+					grant,
+					toolCallId: request.toolCallId,
+					title: request.title,
+					toolKind: request.toolKind,
+				},
+			}, ts));
+		}
 		// The journal has to answer which of the parallel questions stayed without one
 		const allowed = optionKind?.startsWith('allow') === true;
 		this._activityLog.logFinished(allowed
@@ -450,7 +503,15 @@ export class VibeAcpSessionsService extends Disposable implements IVibeAcpSessio
 	async setPermissionMode(sessionId: string, mode: AcpPermissionMode): Promise<void> {
 		const state = this._sessions.get(sessionId);
 		if (!state) { return; }
+		const previousMode = state.permissionMode;
 		state.permissionMode = mode;
+		if (isPermissionModeExpansion(previousMode, mode)) {
+			this._audit(buildAcpPermissionExpansionAudit({
+				agentId: state.agentId,
+				sessionId: state.sessionId,
+				expansion: { kind: 'mode', mode, previousMode },
+			}, Date.now()));
+		}
 		this._onDidChange.fire();
 		const setting = state.configOptions.find(option => option.type === 'select' && (option.id === 'mode' || option.category === 'mode'));
 		if (setting?.type !== 'select') { return; }
@@ -532,6 +593,7 @@ export class VibeAcpSessionsService extends Disposable implements IVibeAcpSessio
 		this._onDidChange.fire();
 		let current = state;
 		try {
+			await this._ensureTrusted(agent, launch);
 			const back = await this._acpService.reconnectSession(sessionId, withIdeMcp(this._withSavedOptions(launch, state.agentId), state.ideMcp));
 			if (back.sessionId !== sessionId) {
 				current = { ...state, sessionId: back.sessionId };

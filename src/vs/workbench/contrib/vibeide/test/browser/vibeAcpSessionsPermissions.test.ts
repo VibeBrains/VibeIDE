@@ -28,13 +28,15 @@ suite('VibeAcpSessionsService — кто отвечает на вопрос вн
 		{ optionId: 'reject', name: 'Reject', kind: 'reject_once' },
 	];
 
-	function setup() {
+	function setup(options: { readonly launch?: Record<string, unknown>; readonly confirmed?: () => boolean } = {}) {
 		const events = new Emitter<AcpEvent>();
 		disposables.add(events);
 		const answers: { requestId: string; optionId: string | undefined }[] = [];
 		const snapshots = { created: [] as string[][], discarded: [] as string[] };
 		const audit: AuditEvent[] = [];
+		const dialogs: string[] = [];
 		let counter = 0;
+		const launch = options.launch ?? { name: 'Claude Agent', command: 'npx', args: [], cwd: '/ws/app' };
 		const service = disposables.add(new VibeAcpSessionsService(
 			{
 				onEvent: events.event,
@@ -44,7 +46,7 @@ suite('VibeAcpSessionsService — кто отвечает на вопрос вн
 				endSession: async () => { },
 			} as never,
 			{ issue: async () => undefined, revoke: async () => { } } as never,
-			{ launchOf: () => ({ name: 'Claude Agent', command: 'npx', args: [], cwd: '/ws/app' }), agents: [agent] } as never,
+			{ launchOf: () => launch, agents: [agent] } as never,
 			{
 				isEnabled: () => true,
 				createSnapshot: async (files: string[]) => { snapshots.created.push(files); return { id: `snap${++counter}` }; },
@@ -58,8 +60,14 @@ suite('VibeAcpSessionsService — кто отвечает на вопрос вн
 			{ getWorkspace: () => ({ folders: [{ uri: URI.file('/ws/app') }] }) } as never,
 			disposables.add(new InMemoryStorageService()),
 			{ beginTurn: () => { }, remember: () => { }, settle: async () => { }, settleWritten: async () => { }, forget: () => { } } as never,
+			{
+				confirm: async (dialog: { message: string }) => {
+					dialogs.push(dialog.message);
+					return { confirmed: options.confirmed ? options.confirmed() : true };
+				},
+			} as never,
 		));
-		return { service, events, answers, snapshots, audit };
+		return { service, events, answers, snapshots, audit, dialogs };
 	}
 
 	const request = (overrides: Partial<IAcpPermissionRequest>): AcpEvent => ({
@@ -243,5 +251,52 @@ suite('VibeAcpSessionsService — кто отвечает на вопрос вн
 		events.fire({ kind: 'commands', sessionId: 's1', commands: [{ name: 'review', description: 'Проверить изменения' }] });
 		await service.endSession('s1');
 		assert.deepStrictEqual(service.commandsOf('claude'), [{ name: 'review', description: 'Проверить изменения' }]);
+	});
+
+	test('запуск агента спрашивает человека один раз; правка команды в agents.json снова требует одобрения', async () => {
+		const launch = { name: 'Claude Agent', command: 'npx', args: [] as string[], cwd: '/ws/app' };
+		const { service, dialogs, audit } = setup({ launch });
+		await service.startSession(agent);
+		await service.endSession('s1');
+		assert.deepStrictEqual([dialogs.length, audit.filter(event => event.action === 'acp_trust').map(event => (event.meta as { outcome?: string } | undefined)?.outcome)], [1, ['granted']]);
+
+		// Тот же запуск во второй сессии — одобрение уже есть
+		await service.startSession(agent);
+		await service.endSession('s1');
+		assert.strictEqual(dialogs.length, 1);
+
+		// Аргументы изменились — отпечаток другой, без нового вопроса запускать нельзя
+		launch.args = ['-y', '@agent/client'];
+		await service.startSession(agent);
+		await service.endSession('s1');
+		assert.strictEqual(dialogs.length, 2);
+	});
+
+	test('отказ в доверии не запускает агента и пишется в аудит', async () => {
+		let asked = 0;
+		const { service, audit, answers } = setup({ confirmed: () => { asked++; return false; } });
+		await assert.rejects(() => service.startSession(agent), /не одобрен/);
+		assert.deepStrictEqual(
+			[asked, answers, service.sessions.length, audit.filter(event => event.action === 'acp_trust').map(event => [event.actor, event.ok, (event.meta as { outcome?: string } | undefined)?.outcome])],
+			[1, [], 0, [['human', false, 'refused']]]);
+	});
+
+	test('расширение прав пишется в аудит: постоянное разрешение на сессию и переход к более широкому режиму', async () => {
+		const { service, events, audit } = setup();
+		await service.startSession(agent);
+		events.fire(request({ requestId: 'r1', title: 'npm test', name: 'Bash', toolKind: 'execute', command: 'npm test', paths: [] }));
+		await settle();
+		await service.answerPermission('s1', 'r1', 'allow', offersOf(service)[0]);
+		await service.setPermissionMode('s1', 'edits');
+		await service.setPermissionMode('s1', 'auto');
+		// Сужение режима — не расширение прав
+		await service.setPermissionMode('s1', 'plan');
+		const expansions = audit.filter(event => event.action === 'acp_permission_expansion').map(event => event.meta as { kind?: string; grantKind?: string; prefix?: string; mode?: string; previousMode?: string });
+		assert.deepStrictEqual(expansions, [
+			// У команды заголовок — это командная строка, в журнал она не идёт
+			{ agentId: 'claude', kind: 'grant', grantKind: 'command', prefix: 'npm test', toolKind: 'execute' },
+			{ agentId: 'claude', kind: 'mode', mode: 'edits', previousMode: 'manual' },
+			{ agentId: 'claude', kind: 'mode', mode: 'auto', previousMode: 'edits' },
+		]);
 	});
 });
