@@ -111,3 +111,25 @@ xcode-select --install       # Command Line Tools (если ещё нет)
 **Решение (main, текущая схема):** job build-macos — matrix include: x64 → раннер `macos-15-intel` (Intel x86_64), arm64 → `macos-latest` (Apple Silicon). Каждая arch собирается на родном железе → нативы совпадают с платформой; отдельные `VibeIDE-darwin-{x64,arm64}.dmg` (create-dmg.ts), arm64 + portable ZIP через ditto (как release-macos.sh). Universal не нужен и не заявляется. Факт-справка: `macos-13` удалён GitHub 2025-12-04 (changelog), для standard-раннеров Intel — лейбл `macos-15-intel` (runner-images README, таблица Available Images: macOS 15 → x64 → macos-15-large / macos-15-intel). Intel-архитектура целиком deprecated у GitHub (поддержка до retirement macos-15 image, ~Fall 2027) — мониторить.
 
 **Применение:** не resurrect Universal в hosted CI; при смене лейблов раннеров сверяться с runner-images README (таблица arch × label); x64-сборка macOS умрёт вместе с Intel-раннерами — решение о поддержке Intel принимать ближе к 2027.
+
+## [грабли] Гейт вендорных поверхностей падает на собственном новом импорте в barrel (2026-12-24)
+
+**Контекст:** Фаза 1 релиза 1.32.1 второй попыткой собрала DMG и ZIP и остановилась перед смоуком:
+`✗ Vendor AI packages found in the built application`, два нарушения `[barrel]` — импорты
+`pageVisionReaderContribution` и `pageVisionService` в `workbench.desktop.main.ts`.
+
+**Суть:** `scripts/vibe-copilot-free-check.mjs` сверяет строки-импорты barrel-файлов со снимком
+`build/vendorFreeBaseline.json` и падает на любой строке, которой в снимке нет. Снимок пишется только
+руками (`npm run vendor-free-check:update`), поэтому новый импорт нашей подсистемы в barrel — это
+не только правка barrel: без обновлённого снимка гейт читает её как вернувшуюся вендорную поверхность.
+
+**Применение:** добавив импорт в `workbench.desktop.main.ts`, тут же выполнить
+`npm run vendor-free-check:update` и включить снимок в тот же коммит. Дифф снимка должен содержать
+только новые импорты; лишняя строка — повод смотреть, что приехало с апстрима. Поймали на релизе —
+лечится без перекомпиляции: обновить снимок, закоммитить, затем
+`./scripts/release-macos.sh -v vX.Y.Z --package-only --skip-publish`.
+
+Две более ранние остановки того же запуска: бейдж версии в `README.md` не был синхронизирован до
+запуска (скрипт бампит и пушит `product.json` и останавливается — порядок шагов в `CLAUDE.md`
+требует бейдж раньше), и запуск без `-v` после частично пройденного бампа не нужен: повтор с тем же
+`-v` бамп не повторяет.
