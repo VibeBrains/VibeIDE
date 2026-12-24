@@ -6,6 +6,7 @@
 import { importAMDNodeModule } from '../../../../../amdX.js';
 import { vibeLog } from '../vibeLog.js';
 import { OcrRecognizeResponse } from './ocrTransport.js';
+import { readPageForOcr } from '../pageVision/pageVisionReader.js';
 
 /**
  * OCR Service for extracting text from images
@@ -33,6 +34,8 @@ export interface OCRResult {
 	errors: string[]; // any parsing/recognition errors
 	fullText: string;
 	totalChars: number;
+	/** Страницу прочитала модель (`builtin`/`external`): `fullText` — уже готовый Markdown. */
+	viaModel?: boolean;
 }
 
 function toArrayBuffer(data: Uint8Array): ArrayBuffer {
@@ -182,6 +185,24 @@ export class TesseractOCRService implements IOCRService {
 	}
 
 	async extract(imageData: Uint8Array, mimeType: string): Promise<OCRResult> {
+		// Чтение страницы моделью, если человек выбрал её в настройках («Чтение сканов»).
+		//
+		// Решение «модель или Tesseract» и откат при ошибке — в чистом `common/pageVision/pageReader.ts`;
+		// сюда приходит только готовый Markdown. `undefined` — движок прежний (Tesseract) либо модель
+		// не ответила, и тогда страница читается как раньше, без единой разницы в этом пути.
+		const viaModel = await readPageForOcr(imageData);
+		if (viaModel !== undefined) {
+			return {
+				blocks: [],
+				tables: [],
+				code_blocks: [],
+				errors: [],
+				fullText: viaModel,
+				totalChars: viaModel.length,
+				viaModel: true,
+			};
+		}
+
 		// Распознаватель из главного процесса, если его туда поставили при старте окна.
 		//
 		// В окне `new Worker(<строка>)` запрещён Trusted Types, поэтому здешний путь там не

@@ -61,15 +61,15 @@ suite('pageVision/engines — кто читает страницу и с как�
 			неСтрока: readExternalEndpoint(7),
 			модельПоУмолчанию: readExternalModel(undefined),
 			пустаяМодель: readExternalModel(''),
-			свояМодель: readExternalModel(' granite-docling-v2:2b '),
+			свояМодель: readExternalModel(' hf.co/mohammadamindhm/granite-docling-v2-2b-llama.cpp '),
 		}, {
 			адресПоУмолчанию: 'http://127.0.0.1:11434',
 			пустой: 'http://127.0.0.1:11434',
 			соСлэшами: 'http://127.0.0.1:1234',
 			неСтрока: 'http://127.0.0.1:11434',
-			модельПоУмолчанию: 'granite-docling-v2:500m',
-			пустаяМодель: 'granite-docling-v2:500m',
-			свояМодель: 'granite-docling-v2:2b',
+			модельПоУмолчанию: 'hf.co/mohammadamindhm/granite-docling-v2-500m-llama.cpp',
+			пустаяМодель: 'hf.co/mohammadamindhm/granite-docling-v2-500m-llama.cpp',
+			свояМодель: 'hf.co/mohammadamindhm/granite-docling-v2-2b-llama.cpp',
 		});
 	});
 

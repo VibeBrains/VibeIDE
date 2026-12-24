@@ -84,12 +84,14 @@ import { generatePairingCode } from '../../../../common/telegram/telegramPairing
 import { nav, modelsS, providersS, generalS, ollamaS, miscS, toolApprovalLabel, toolApprovalModeHint, safetyS, modelDdS, notifyS, telegramS } from './vibeSettingsRu.js';
 import { NOTIFY_DEFAULT_SOUND_IDS } from '../../../vibeNotifySoundService.js';
 import { AppearancePanel } from './AppearancePanel.js';
+import { PageVisionPanel } from './PageVisionPanel.js';
 
 type Tab =
 	| 'models'
 	| 'localProviders'
 	| 'providers'
 	| 'featureOptions'
+	| 'pageVision'
 	| 'mcp'
 	| 'agents'
 	| 'workspace'
@@ -3637,6 +3639,7 @@ export const Settings = () => {
 		{ tab: 'localProviders', label: nav.localProviders },
 		{ tab: 'providers', label: nav.providers },
 		{ tab: 'featureOptions', label: nav.featureOptions },
+		{ tab: 'pageVision', label: nav.pageVision },
 		{ tab: 'general', label: nav.general },
 		{ tab: 'appearance', label: nav.appearance },
 		{ tab: 'notifications', label: nav.notifications },
@@ -4156,6 +4159,26 @@ export const Settings = () => {
 										<>
 											<h2 className='text-3xl mb-2'>{nav.agents}</h2>
 											<AgentsPanel />
+										</>
+									)}
+								</ErrorBoundary>
+							</div>
+
+							{/* Чтение сканов */}
+							<div className={shouldShowTab('pageVision') ? `` : 'hidden'}>
+								<ErrorBoundary>
+									{selectedSection === 'all' ? (
+										<AllSettingsFold
+											title={nav.pageVision}
+											open={!!allSettingsExpanded.pageVision}
+											onToggle={() => toggleAllSettingsGroup('pageVision')}
+										>
+											<PageVisionPanel />
+										</AllSettingsFold>
+									) : (
+										<>
+											<h2 className='text-3xl mb-2'>{nav.pageVision}</h2>
+											<PageVisionPanel />
 										</>
 									)}
 								</ErrorBoundary>

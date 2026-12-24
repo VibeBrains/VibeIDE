@@ -75,6 +75,7 @@ import { IVibeContextGuardService } from '../../../vibeContextGuardService.js';
 import { IRemoteCatalogService } from '../../../../common/remoteCatalogService.js';
 import { IVibeVoiceInputService } from '../../../../common/voice/vibeVoiceInputService.js';
 import { IVibeVideoChatService } from '../../../../common/video/vibeVideoChatService.js';
+import { IVibePageVisionService } from '../../../pageVisionService.js';
 import { IVibeSlashCommandService } from '../../../../common/vibeSlashCommandService.js';
 import { IVibeSkillsLibraryService } from '../../../../common/vibeSkillsLibraryService.js';
 import { IVibeModalService } from '../../../../common/vibeModalService.js';
@@ -378,6 +379,8 @@ const getReactAccessor = (accessor: ServicesAccessor) => {
 			IVibeNotifySoundService: accessor.get(IVibeNotifySoundService),
 			IVibeVoiceInputService: accessor.get(IVibeVoiceInputService),
 			IVibeVideoChatService: accessor.get(IVibeVideoChatService),
+			// Чтение сканов моделью: экран настроек «Чтение сканов» проверяет движок и ставит модель.
+			IVibePageVisionService: accessor.get(IVibePageVisionService),
 			IVibeNotifySoundsModalService: accessor.get(IVibeNotifySoundsModalService),
 			IEditorService: accessor.get(IEditorService),
 			// External ACP agents: registry of who can be invited (Settings → «Агенты», the model list of the chat),

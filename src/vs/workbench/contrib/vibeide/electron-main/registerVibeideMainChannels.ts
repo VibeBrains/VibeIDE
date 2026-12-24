@@ -68,6 +68,9 @@ import { VIBE_VIDEO_CHANNEL } from '../common/video/vibeVideoTypes.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { VIBE_OCR_CHANNEL } from '../common/imageQA/ocrTransport.js';
 import { VibeOcrChannel } from './ocrChannel.js';
+import { VIBE_PAGE_VISION_CHANNEL } from '../common/pageVision/pageVisionTransport.js';
+import { PageVisionChannel } from './pageVision/pageVisionChannel.js';
+import { pageVisionDataDir } from './pageVision/builtinPageVisionSetup.js';
 import { ArchiveInspectorMainService } from './archiveInspectorMainService.js';
 import { VIBE_ARCHIVE_INSPECTOR_CHANNEL } from '../common/archiveInspector.js';
 import { ILifecycleMainService } from '../../../../platform/lifecycle/electron-main/lifecycleMainService.js';
@@ -125,6 +128,14 @@ export function registerVibeideMainProcessChannels(
 		join(accessor.get(IEnvironmentMainService).userDataPath, 'ocr-langdata'),
 		accessor.get(ILogService),
 	));
+	// Чтение страниц моделью живёт здесь по той же причине: помощник MLX — это процесс Python с
+	// моделью в памяти, он переживает перерисовку окна; сеть к внешнему движку и скачивание
+	// модели тоже отсюда. Каталог — `<данные приложения>/page-vision` (venv/, models/).
+	mainProcessElectronServer.registerChannel(VIBE_PAGE_VISION_CHANNEL, disposables.add(new PageVisionChannel({
+		dir: pageVisionDataDir(accessor.get(IEnvironmentMainService).userDataPath),
+		configuration: accessor.get(IConfigurationService),
+		log: message => accessor.get(ILogService).warn(message),
+	})));
 	mainProcessElectronServer.registerChannel(VIBE_SUBSCRIPTION_QUOTA_CHANNEL, ProxyChannel.fromService(new VibeSubscriptionQuotaMainService(), disposables));
 
 	// Архивы читаются здесь: yauzl/tar и системный 7z/7zz живут в Node, окно их не имеет. Содержимое

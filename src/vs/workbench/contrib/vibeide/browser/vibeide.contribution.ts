@@ -727,6 +727,12 @@ import '../common/voice/vibeVoiceConfiguration.js';
 // is electron-browser (vibeVideoChatService), wired in workbench.desktop.main.ts.
 import '../common/video/vibeVideoConfiguration.js';
 
+// VibeIDE: Чтение сканов — настройки (`vibeide.ocr.*`) и команды палитры (проверить внешний
+// движок, установить/удалить свою модель). Сама служба — electron-browser, подключена в
+// workbench.desktop.main.ts; распознавание берёт её через common/pageVision/pageVisionReader.ts.
+import '../common/pageVision/pageVisionConfiguration.js';
+import './vibePageVisionCommands.js';
+
 // VibeIDE: Subagent service — isolated context, constraints inheritance, mini-budget (Phase 3b full impl)
 import '../common/vibeSubagentService.js';
 

@@ -222,6 +222,8 @@ import './contrib/vibeide/electron-browser/modelQuirksCatalogStatusService.js';
 import './contrib/vibeide/electron-browser/ollamaInstallerService.js';
 import './contrib/vibeide/electron-browser/vibeEmbeddingsService.js';
 import './contrib/vibeide/electron-browser/vibeOcrRemote.contribution.js';
+import './contrib/vibeide/electron-browser/pageVision/pageVisionService.js';
+import './contrib/vibeide/electron-browser/pageVision/pageVisionReaderContribution.js';
 import './contrib/vibeide/electron-browser/archiveInspectorService.js';
 import './contrib/vibeide/electron-browser/remoteCatalogService.js';
 import './contrib/vibeide/electron-browser/sendLLMMessageService.js';

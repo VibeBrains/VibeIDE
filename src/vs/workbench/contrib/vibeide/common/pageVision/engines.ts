@@ -33,7 +33,7 @@ export const BUILTIN_MODEL_DEFAULT: BuiltinModel = '500m';
 export const EXTERNAL_ENDPOINT_DEFAULT = 'http://127.0.0.1:11434';
 
 /** Модель внешнего движка по умолчанию. */
-export const EXTERNAL_MODEL_DEFAULT = 'granite-docling-v2:500m';
+export const EXTERNAL_MODEL_DEFAULT = 'hf.co/mohammadamindhm/granite-docling-v2-500m-llama.cpp';
 
 /** Промпт чтения страницы: ровно тег DocLang. */
 export const PAGE_VISION_PROMPT = '<doclang>';

@@ -70,12 +70,12 @@ suite('pageVision: внешний движок — Ollama и OpenAI-совмес
 
 	test('Ollama: /api/chat с картинкой base64 и промптом <doclang>', async () => {
 		handler = (_req, res) => respondJson(res, 200, { message: { role: 'assistant', content: '<doclang><text>страница</text></doclang>' } });
-		const result = await readPageWithExternalEngine({ endpoint: `http://127.0.0.1:${port}/`, model: 'granite-docling-v2:500m', modelKind: 'ollama' }, png, 5000);
+		const result = await readPageWithExternalEngine({ endpoint: `http://127.0.0.1:${port}/`, model: 'hf.co/mohammadamindhm/granite-docling-v2-500m-llama.cpp', modelKind: 'ollama' }, png, 5000);
 		assert.deepStrictEqual(result, { doclang: '<doclang><text>страница</text></doclang>' });
 		assert.strictEqual(requests.length, 1);
 		assert.strictEqual(requests[0].url, '/api/chat');
 		assert.deepStrictEqual(JSON.parse(requests[0].body), {
-			model: 'granite-docling-v2:500m',
+			model: 'hf.co/mohammadamindhm/granite-docling-v2-500m-llama.cpp',
 			stream: false,
 			options: { temperature: 0, num_predict: PAGE_VISION_MAX_TOKENS },
 			messages: [{ role: 'user', content: PAGE_VISION_PROMPT, images: [Buffer.from(png).toString('base64')] }],
@@ -84,11 +84,11 @@ suite('pageVision: внешний движок — Ollama и OpenAI-совмес
 
 	test('OpenAI-совместимый: /v1/chat/completions с image_url data-URL', async () => {
 		handler = (_req, res) => respondJson(res, 200, { choices: [{ message: { content: '<doclang><text>openai</text></doclang>' } }] });
-		const result = await readPageWithExternalEngine({ endpoint: `http://127.0.0.1:${port}`, model: 'granite-docling-v2:2b', modelKind: 'openai' }, png, 5000);
+		const result = await readPageWithExternalEngine({ endpoint: `http://127.0.0.1:${port}`, model: 'hf.co/mohammadamindhm/granite-docling-v2-2b-llama.cpp', modelKind: 'openai' }, png, 5000);
 		assert.deepStrictEqual(result, { doclang: '<doclang><text>openai</text></doclang>' });
 		assert.strictEqual(requests[0].url, '/v1/chat/completions');
 		const body = JSON.parse(requests[0].body) as { model: string; stream: boolean; temperature: number; max_tokens: number; messages: { role: string; content: unknown[] }[] };
-		assert.strictEqual(body.model, 'granite-docling-v2:2b');
+		assert.strictEqual(body.model, 'hf.co/mohammadamindhm/granite-docling-v2-2b-llama.cpp');
 		assert.strictEqual(body.stream, false);
 		assert.strictEqual(body.temperature, 0);
 		assert.strictEqual(body.max_tokens, PAGE_VISION_MAX_TOKENS);
@@ -99,11 +99,11 @@ suite('pageVision: внешний движок — Ollama и OpenAI-совмес
 	});
 
 	test('модели нет в движке — отказ называет модель', async () => {
-		handler = (_req, res) => respondJson(res, 404, { error: 'model "granite-docling-v2:500m" not found, try pulling it first' });
+		handler = (_req, res) => respondJson(res, 404, { error: 'model "hf.co/mohammadamindhm/granite-docling-v2-500m-llama.cpp" not found, try pulling it first' });
 		await assert.rejects(
-			readPageWithExternalEngine({ endpoint: `http://127.0.0.1:${port}`, model: 'granite-docling-v2:500m', modelKind: 'ollama' }, png, 5000),
+			readPageWithExternalEngine({ endpoint: `http://127.0.0.1:${port}`, model: 'hf.co/mohammadamindhm/granite-docling-v2-500m-llama.cpp', modelKind: 'ollama' }, png, 5000),
 			(error: Error) => {
-				assert.match(error.message, /нет модели «granite-docling-v2:500m»/);
+				assert.match(error.message, /нет модели «hf.co\/mohammadamindhm\/granite-docling-v2-500m-llama.cpp»/);
 				return true;
 			},
 		);

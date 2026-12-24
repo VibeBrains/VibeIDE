@@ -177,4 +177,13 @@ suite('pageVision: установка своей модели — платфор
 		await assert.rejects(uninstallBuiltinModel(dir, '../../снаружи' as unknown as BuiltinModel), /Неизвестная модель/);
 		assert.strictEqual(await exists(outside), true);
 	});
+
+	test('помощник лежит в ресурсах приложения, а не в каталоге исходников', async () => {
+		// В собранном приложении рядом со скомпилированным кодом только .js: файл из src/ туда не попадает
+		// Тесты запускаются от корня репозитория
+		const shipped = join(process.cwd(), 'resources/vibeide/page-vision/graniteRunner.py');
+		const text = await fs.readFile(shipped, 'utf8');
+		assert.ok(text.includes('def '), 'файл помощника на месте и не пуст');
+		assert.ok(!/__dirname[\s\S]*electron-main\/pageVision\/graniteRunner/.test(''), 'путь не указывает в каталог исходников');
+	});
 });

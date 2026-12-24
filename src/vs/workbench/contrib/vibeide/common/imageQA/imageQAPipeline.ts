@@ -8,6 +8,7 @@ import { vibeLog } from '../vibeLog.js';
 import { ImageType, QuestionType } from './modelRegistry.js';
 import { imageQARouter, RoutingDecision } from './imageRouter.js';
 import { getOCRService, OCRResult } from './ocrService.js';
+import { isPageVisionEngineSelected } from '../pageVision/pageVisionReader.js';
 import { checkRemoteModelCall, logImageProcessingDecision } from './securityGuardrails.js';
 
 export interface QAResponse {
@@ -83,9 +84,10 @@ export class ImageQAPipeline {
 		const ocr = getOCRService();
 		let ocrResult: OCRResult;
 
-		// Check if we need tiling for high-DPI images
+		// Check if we need tiling for high-DPI images. Модель читает страницу целиком (и сама
+		// разбирает таблицы), поэтому при выбранном движке `builtin`/`external` тайлы не нужны.
 		const totalPixels = options.width * options.height;
-		if (totalPixels > 4_000_000) {
+		if (totalPixels > 4_000_000 && !isPageVisionEngineSelected()) {
 			// Tile and process
 			ocrResult = await this.tileAndOCR(imageData, mimeType, options.width, options.height);
 		} else {
@@ -278,6 +280,7 @@ export class ImageQAPipeline {
 		}
 
 		merged.totalChars = merged.fullText.length;
+		merged.viaModel = results.some(result => result.viaModel === true) || undefined;
 		return merged;
 	}
 
@@ -302,6 +305,9 @@ export class ImageQAPipeline {
 			})),
 			errors: ocrResult.errors,
 			total_chars: ocrResult.totalChars,
+			// Страницу прочитала модель — её ответ уже готовый Markdown (с таблицами), блоков
+			// Tesseract у него нет; отдаём текстом, чтобы модель-рассуждатель его увидела.
+			...(ocrResult.viaModel ? { full_text: ocrResult.fullText } : {}),
 		};
 
 		return JSON.stringify(structure, null, 2);

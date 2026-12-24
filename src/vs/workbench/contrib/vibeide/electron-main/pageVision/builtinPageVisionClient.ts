@@ -19,7 +19,9 @@ import { FileAccess } from '../../../../../base/common/network.js';
 import { BuiltinModel, PAGE_VISION_PROMPT } from '../../common/pageVision/engines.js';
 
 /** Где в приложении лежит помощник. */
-const GRANITE_RUNNER_RESOURCE = 'vs/workbench/contrib/vibeide/electron-main/pageVision/graniteRunner.py';
+// Помощник — ресурс приложения (`resources/vibeide/`), а не исходник: в собранном приложении рядом с
+// скомпилированным кодом лежат только .js, и файл из каталога исходников туда не попадает.
+const GRANITE_RUNNER_RESOURCE = 'resources/vibeide/page-vision/graniteRunner.py';
 
 /** Загрузка модели на диск читается один раз, но может занять заметное время. */
 const DEFAULT_LOAD_TIMEOUT_MS = 300_000;

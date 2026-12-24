@@ -15,6 +15,7 @@ import { imageQAPipeline, type ImageQAOptions, type QAResponse } from '../common
 import { ModelSelection, OverridesOfModel, SettingsOfProvider, VibeideStatefulModelInfo } from '../common/vibeideSettingsTypes.js';
 import { getModelCapabilities } from '../common/modelCapabilities.js';
 import { isNativeVisionProvider, isProviderConnected, isVisionAggregatorProvider } from '../common/visionProviders.js';
+import { isPageVisionEngineSelected } from '../common/pageVision/pageVisionReader.js';
 
 export interface ImageQAPreprocessedMessage {
 	shouldUsePipeline: boolean;
@@ -84,7 +85,9 @@ export function shouldUseImageQAPipeline(
 ): boolean {
 	if (!images || images.length === 0) { return false; }
 	// Master kill-switch: pipeline is opt-in. Default off — native vision is the primary path.
-	if (!pipelineEnabled) { return false; }
+	// Исключение — человек сам выбрал чтение страниц моделью («Чтение сканов»): тогда картинки
+	// идут через путь распознавания, даже если общий переключатель конвейера не тронут.
+	if (!pipelineEnabled && !isPageVisionEngineSelected()) { return false; }
 	// Vision-capable models read images directly — local OCR/QA is wasted work and surfaces tesseract errors when the worker fails to load.
 	if (isModelVisionCapable(modelSelection ?? null, settingsOfProvider, overridesOfModel)) { return false; }
 	return true;
@@ -137,7 +140,8 @@ export async function preprocessImagesForQA(
 		return { shouldUsePipeline: false, images };
 	}
 	// Skip the pipeline if OCR isn't loadable — running it would just throw on every send.
-	if (!(await isOCRAvailable())) {
+	// Выбранная модель чтения страниц Tesseract не требует, поэтому её это не останавливает.
+	if (!isPageVisionEngineSelected() && !(await isOCRAvailable())) {
 		return { shouldUsePipeline: false, images };
 	}
 
