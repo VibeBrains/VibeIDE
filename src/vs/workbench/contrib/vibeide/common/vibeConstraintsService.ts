@@ -144,7 +144,7 @@ export function isModelAllowedByList(modelId: string, allowedModels: string[]): 
  * The agent CANNOT bypass these constraints — they are enforced at the IDE level,
  * not via prompt instructions. checkWriteAllowed() is called before any file write.
  */
-class VibeConstraintsService extends Disposable implements IVibeConstraintsService {
+export class VibeConstraintsService extends Disposable implements IVibeConstraintsService {
 	declare readonly _serviceBrand: undefined;
 
 	private _constraints: VibeConstraints = { rules: [] };
