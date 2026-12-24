@@ -24,13 +24,14 @@ suite('pageVision: установка своей модели — платфор
 
 	let checkBuiltinPrerequisites: typeof SetupModule.checkBuiltinPrerequisites;
 	let computeDownloadPercent: typeof SetupModule.computeDownloadPercent;
+	let withUnknownBytes: typeof SetupModule.withUnknownBytes;
 	let verifyBuiltinModelFiles: typeof SetupModule.verifyBuiltinModelFiles;
 	let uninstallBuiltinModel: typeof SetupModule.uninstallBuiltinModel;
 	let tempRoot: string;
 
 	suiteSetup(async function () {
 		skipInElectronRenderer(this);
-		({ checkBuiltinPrerequisites, computeDownloadPercent, verifyBuiltinModelFiles, uninstallBuiltinModel } = await import('../../electron-main/pageVision/builtinPageVisionSetup.js'));
+		({ checkBuiltinPrerequisites, computeDownloadPercent, withUnknownBytes, verifyBuiltinModelFiles, uninstallBuiltinModel } = await import('../../electron-main/pageVision/builtinPageVisionSetup.js'));
 	});
 
 	setup(async () => {
@@ -108,6 +109,26 @@ suite('pageVision: установка своей модели — платфор
 			больше: 100,
 			размерНеизвестен: undefined,
 			неЧисло: undefined,
+		});
+	});
+
+	/** `HEAD` больших файлов не отдаёт размер; файл без размера считают его скачанные байты — в объёме и в скачанном. */
+	test('файл без известного размера: общий объём растёт вместе со скачанным, процент не падает', () => {
+		// Известны 600 и 400, посередине файл без размера, который весит 400
+		const known = 600 + 400;
+		const percent = (done: number, unknownDone: number, current: number) => computeDownloadPercent(done + current, withUnknownBytes(known, unknownDone, current));
+		assert.deepStrictEqual({
+			первыйСкачан: computeDownloadPercent(600, withUnknownBytes(known, 0, 0)),
+			неизвестныйНаполовину: percent(600, 0, 200),
+			неизвестныйСкачан: percent(1000, 400, 0),
+			последнийНаполовину: computeDownloadPercent(1200, withUnknownBytes(known, 400, 0)),
+			конец: computeDownloadPercent(1400, withUnknownBytes(known, 400, 0)),
+		}, {
+			первыйСкачан: 60,
+			неизвестныйНаполовину: 66,
+			неизвестныйСкачан: 71,
+			последнийНаполовину: 85,
+			конец: 100,
 		});
 	});
 

@@ -30,6 +30,8 @@ export const PYTHON_VERSION = '3.12';
 
 /** Сколько молчания сервера считаем обрывом скачивания. */
 const DOWNLOAD_STALL_MS = 120_000;
+/** Сколько ждать ответа на вопрос о размере файла. */
+const SIZE_REQUEST_TIMEOUT_MS = 10_000;
 /** Текст отказа для платформ, где MLX не работает. */
 const PLATFORM_REFUSAL = 'установка внутри VibeIDE доступна только на macOS с Apple Silicon; подключите внешний движок или оставьте как раньше';
 
@@ -276,6 +278,44 @@ async function downloadFile(
 }
 
 /**
+ * Размеры всех файлов модели одним запросом к списку файлов репозитория. У больших файлов `HEAD`
+ * отвечает одним перенаправлением без размера (замер 24.12.2026: `307`, затем `404`), поэтому
+ * размер спрашивается здесь. Не ответил или прислал не список — `undefined`, процент не выдумывается.
+ */
+async function remoteFileSizes(repo: string): Promise<Map<string, number> | undefined> {
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), SIZE_REQUEST_TIMEOUT_MS);
+	try {
+		const response = await fetch(`${HUGGINGFACE_BASE_URL}/api/models/${repo}/tree/main?recursive=true`, { headers: { 'User-Agent': 'VibeIDE-PageVision' }, signal: controller.signal });
+		if (!response.ok) {
+			return undefined;
+		}
+		const entries: unknown = await response.json();
+		if (!Array.isArray(entries)) {
+			return undefined;
+		}
+		const sizes = new Map<string, number>();
+		for (const entry of entries) {
+			const path = (entry as { path?: unknown } | undefined)?.path;
+			const size = (entry as { size?: unknown } | undefined)?.size;
+			if (typeof path === 'string' && typeof size === 'number' && Number.isFinite(size) && size >= 0) {
+				sizes.set(path, size);
+			}
+		}
+		return sizes;
+	} catch {
+		return undefined;
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/** Общий объём, когда часть файлов скачана, а размер не известен: их байты идут и в объём, и в скачанное. */
+export function withUnknownBytes(knownTotalBytes: number, doneUnknownBytes: number, currentUnknownBytes: number): number {
+	return knownTotalBytes + doneUnknownBytes + currentUnknownBytes;
+}
+
+/**
  * Установка модели по шагам: окружение, пакеты, файлы весов, проверка.
  *
  * Повторный вызов не качает уже скачанные файлы: они остаются на диске и проверяются на размер.
@@ -301,24 +341,49 @@ export async function installBuiltinModel({ model, dir, uv, onProgress }: Instal
 	const files = BUILTIN_MODEL_FILES[model];
 	const modelDir = join(dir, 'models', model);
 	await fs.mkdir(modelDir, { recursive: true });
-	for (let index = 0; index < files.length; index++) {
-		const file = files[index];
-		const destination = join(modelDir, ...file.split('/'));
+	// Общий процент — по байтам всех файлов: то, что уже на диске, меряем, остальное берём из списка репозитория.
+	// Файл без размера входит в общий объём по мере скачивания — его байты идут и в объём, и в скачанное,
+	// поэтому процент всё равно только растёт и доходит до ста в конце последнего файла.
+	const destinations = files.map(file => join(modelDir, ...file.split('/')));
+	const onDisk: boolean[] = [];
+	const sizes: (number | undefined)[] = [];
+	for (const destination of destinations) {
 		let existingSize = 0;
 		try {
 			existingSize = (await fs.stat(destination)).size;
 		} catch { /* файла ещё нет */ }
-		if (existingSize > 0) {
-			report('download', `Файл ${file} уже скачан (${index + 1}/${files.length})`, 100);
+		onDisk.push(existingSize > 0);
+		sizes.push(existingSize > 0 ? existingSize : undefined);
+	}
+	// `undefined` — списка нет: остаётся процент одного файла
+	const listed = onDisk.every(Boolean) ? undefined : await remoteFileSizes(repo);
+	for (let index = 0; index < files.length; index++) {
+		if (sizes[index] === undefined) {
+			sizes[index] = listed?.get(files[index]);
+		}
+	}
+	const knownTotal = sizes.reduce<number>((sum, size) => sum + (size ?? 0), 0);
+	// Скачанные байты всех предыдущих файлов: с известным размером и без него
+	let doneBytes = 0;
+	// Байты предыдущих файлов, размера которых не было известно
+	let doneUnknownBytes = 0;
+	for (let index = 0; index < files.length; index++) {
+		const file = files[index];
+		const fileTotal = sizes[index];
+		const percentNow = (current: number): number | undefined => computeDownloadPercent(doneBytes + current, withUnknownBytes(knownTotal, doneUnknownBytes, fileTotal === undefined ? current : 0));
+		if (onDisk[index]) {
+			doneBytes += fileTotal ?? 0;
+			report('download', `Файл ${file} уже скачан (${index + 1}/${files.length})`, percentNow(0) ?? 100);
 			continue;
 		}
 		const url = `${HUGGINGFACE_BASE_URL}/${repo}/resolve/main/${file}`;
 		const label = `Скачиваю ${file} (${index + 1}/${files.length})`;
-		report('download', label, 0);
+		report('download', label, percentNow(0) ?? 0);
 		let lastPercent = -1;
 		let lastMegabyte = -1;
-		await downloadFile(url, destination, (downloaded, total) => {
-			const percent = computeDownloadPercent(downloaded, total);
+		await downloadFile(url, destinations[index], (downloaded, total) => {
+			// Список файлов недоступен и размер этого файла не известен — как раньше, процент одного файла
+			const percent = listed !== undefined || fileTotal !== undefined ? percentNow(downloaded) : computeDownloadPercent(downloaded, total);
 			if (percent !== undefined) {
 				if (percent !== lastPercent) {
 					lastPercent = percent;
@@ -332,7 +397,12 @@ export async function installBuiltinModel({ model, dir, uv, onProgress }: Instal
 				report('download', `Скачано ${megabyte} МБ: ${file}`, undefined);
 			}
 		});
-		report('download', `Файл ${file} скачан (${index + 1}/${files.length})`, 100);
+		const downloadedSize = fileTotal ?? (await fs.stat(destinations[index])).size;
+		doneBytes += downloadedSize;
+		if (fileTotal === undefined) {
+			doneUnknownBytes += downloadedSize;
+		}
+		report('download', `Файл ${file} скачан (${index + 1}/${files.length})`, percentNow(0) ?? 100);
 	}
 
 	report('verify', 'Проверяю установленные файлы…');
