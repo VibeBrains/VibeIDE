@@ -381,6 +381,9 @@ const INTERPRETERS: readonly Interpreter[] = [
 /** Programs that fetch from the network and print what they fetched. */
 const FETCHERS: ReadonlySet<string> = new Set(['curl', 'wget', 'fetch', 'aria2c', 'iwr', 'irm', 'invoke-webrequest', 'invoke-restmethod']);
 
+/** Print what a substitution fetched, so a pipe after them carries the download: `echo "$(curl …)" | sh`. */
+const ECHOERS: ReadonlySet<string> = new Set(['echo', 'printf']);
+
 /** Run their arguments as shell code. */
 const EVALUATORS: ReadonlySet<string> = new Set(['eval', 'source', '.']);
 
@@ -532,7 +535,7 @@ function scriptOf(command: string, args: readonly string[]): string | undefined 
  */
 function findFetchAndRun(chains: readonly (readonly string[])[][], depth: number): readonly string[] | undefined {
 	for (const chain of chains) {
-		const fetchAt = chain.findIndex(stage => FETCHERS.has(programOf(unwrapStage(stage).command)));
+		const fetchAt = chain.findIndex(stage => stageFetches(stage, depth));
 		if (fetchAt >= 0 && chain.slice(fetchAt + 1).some(runsStdin)) {
 			return chain[fetchAt];
 		}
@@ -609,6 +612,14 @@ function runsStdin(stage: readonly string[]): boolean {
 		}
 	}
 	return true;
+}
+
+/** Whether a stage hands a download onward: it fetches itself, or prints what a substitution of its arguments fetched. */
+function stageFetches(stage: readonly string[], depth: number): boolean {
+	const { command, args } = unwrapStage(stage);
+	const program = programOf(command);
+	return FETCHERS.has(program)
+		|| (ECHOERS.has(program) && depth < MAX_NESTED_DEPTH && extractSubstitutions(args.join(' ')).some(inner => fetches(inner, depth + 1)));
 }
 
 /** The operand an interpreter takes its program from — after `-c`/`-e` or not, it is the first one. */
