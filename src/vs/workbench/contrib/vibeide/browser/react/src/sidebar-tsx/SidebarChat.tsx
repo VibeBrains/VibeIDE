@@ -7,8 +7,9 @@
 import { vibeLog } from '../../../../common/vibeLog.js';
 import { classifyClipboardPaste } from '../../../../common/clipboardPasteRouting.js';
 import { describeMissingFileRu } from '../../../../common/chatLinkRouting.js';
+import { approvalBlockedReason, approvalClickCounts, APPROVAL_CLICK_DELAY_MS, scrolledToTheEnd, textOverflows } from '../../../../common/toolApprovalGuard.js';
 import { resolveVoiceButtonPhase, voiceButtonCancelsOnEscape, voiceButtonClickAction, voiceButtonTooltip } from '../../../../common/voice/vibeVoiceButtonState.js';
-import React, { ButtonHTMLAttributes, FormEvent, FormHTMLAttributes, Fragment, KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { ButtonHTMLAttributes, FormEvent, FormHTMLAttributes, Fragment, KeyboardEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
 
 
@@ -3407,19 +3408,67 @@ const toolNameToDesc = (toolName: BuiltinToolName, _toolParams: BuiltinToolCallP
  * Что агент просит и почему — над кнопками ожидающего вызова
  * Обёртки чтения ожидающий вызов не рисуют вовсе, а обёртка команды не говорит причину: без этой строки решение вслепую
  */
-const ToolApprovalQuestion = ({ toolMessage }: { toolMessage: ToolMessage<ToolName> & { type: 'tool_request' } }) => {
+const ToolApprovalQuestion = ({ toolMessage, onTextGate }: {
+	toolMessage: ToolMessage<ToolName> & { type: 'tool_request' };
+	/** Длинный текст вопроса докладывает, что его нужно прокрутить и что он докручен. */
+	onTextGate: (gate: { needsScroll?: boolean; atEnd?: boolean }) => void;
+}) => {
 	const accessor = useAccessor();
+	const textRef = useRef<HTMLDivElement>(null);
+	// Меряем после раскладки и при каждой смене размера: текст, который не влез, требует прокрутки до конца
+	useLayoutEffect(() => {
+		const element = textRef.current;
+		if (!element) { return; }
+		const measure = () => { onTextGate({ needsScroll: textOverflows(element.scrollHeight, element.clientHeight) }); };
+		measure();
+		if (typeof ResizeObserver === 'undefined') { return; }
+		const observer = new ResizeObserver(measure);
+		observer.observe(element);
+		return () => observer.disconnect();
+	}, [toolMessage.content, onTextGate]);
 	const title = getTitle(toolMessage);
 	const { desc1 } = isABuiltinToolName(toolMessage.name)
 		? toolNameToDesc(toolMessage.name, toolMessage.params as BuiltinToolCallParams[BuiltinToolName], accessor)
 		: { desc1: '' };
 	return <div className='flex flex-col gap-0.5 mx-0.5 mb-1 text-xs'>
 		<span className='text-vibe-fg-2'>{chatS.toolApprovalAsk} {title}{desc1 ? <> — {desc1}</> : null}</span>
-		{toolMessage.content ? <span className='text-vibe-fg-3 whitespace-pre-wrap break-words'>{toolMessage.content}</span> : null}
+		{toolMessage.content
+			? <div
+				ref={textRef}
+				className='text-vibe-fg-3 whitespace-pre-wrap break-words max-h-40 overflow-y-auto @@vibe-scroll'
+				onScroll={e => { const el = e.currentTarget; onTextGate({ atEnd: scrolledToTheEnd(el.scrollTop, el.clientHeight, el.scrollHeight) }); }}
+			>{toolMessage.content}</div>
+			: null}
 	</div>;
 };
 
-const ToolRequestAcceptRejectButtons = ({ toolName }: { toolName: ToolName }) => {
+/**
+ * Ожидающий вызов целиком: вопрос агента и кнопки. Здесь живут две паузы перед «Подтвердить» —
+ * клик в первые 400 мс не считается, длинный текст вопроса нужно прокрутить до конца (`common/toolApprovalGuard`).
+ * «Отмена» работает сразу.
+ */
+const ToolApprovalBlock = ({ toolMessage }: { toolMessage: ToolMessage<ToolName> & { type: 'tool_request' } }) => {
+	const [shownAt] = useState(() => Date.now());
+	const [ready, setReady] = useState(false);
+	const [needsScroll, setNeedsScroll] = useState(false);
+	const [atEnd, setAtEnd] = useState(false);
+	useEffect(() => {
+		const timer = setTimeout(() => setReady(true), APPROVAL_CLICK_DELAY_MS);
+		return () => clearTimeout(timer);
+	}, []);
+	const onTextGate = useCallback((gate: { needsScroll?: boolean; atEnd?: boolean }) => {
+		if (gate.needsScroll !== undefined) { setNeedsScroll(gate.needsScroll); }
+		if (gate.atEnd !== undefined) { setAtEnd(gate.atEnd); }
+	}, []);
+	// Сами часы, а не только флаг: нажатие перепроверяется в его момент — раньше истечения паузы не считается
+	const blockedReason = approvalBlockedReason(ready && approvalClickCounts(shownAt, Date.now()), needsScroll, atEnd);
+	return <>
+		<ToolApprovalQuestion toolMessage={toolMessage} onTextGate={onTextGate} />
+		<ToolRequestAcceptRejectButtons toolName={toolMessage.name} blockedReason={blockedReason} />
+	</>;
+};
+
+const ToolRequestAcceptRejectButtons = ({ toolName, blockedReason }: { toolName: ToolName; blockedReason?: string }) => {
 	const accessor = useAccessor();
 	const chatThreadsService = accessor.get('IChatThreadService');
 	const metricsService = accessor.get('IMetricsService');
@@ -3431,12 +3480,13 @@ const ToolRequestAcceptRejectButtons = ({ toolName }: { toolName: ToolName }) =>
 	const currentThreadId = chatThreadsState.currentThreadId;
 
 	const onAccept = useCallback(() => {
+		if (blockedReason) { return; } // кнопка недоступна; нажатие скриптом или с клавиатуры тоже не считается
 		try { // this doesn't need to be wrapped in try/catch anymore
 			// use subscribed state
 			chatThreadsService.approveLatestToolRequest(currentThreadId);
 			metricsService.capture('Tool Request Accepted', {});
 		} catch (e) { vibeLog.error('SidebarChat', 'Error while approving message in chat:', e); }
-	}, [chatThreadsService, metricsService, currentThreadId]);
+	}, [chatThreadsService, metricsService, currentThreadId, blockedReason]);
 
 	const onReject = useCallback(() => {
 		try {
@@ -3449,8 +3499,11 @@ const ToolRequestAcceptRejectButtons = ({ toolName }: { toolName: ToolName }) =>
 	const approveButton = (
 		<button
 			onClick={onAccept}
+			disabled={!!blockedReason}
+			{...(blockedReason ? tooltipProps(blockedReason) : {})}
 			className={`
                 px-2 py-1
+                disabled:opacity-60 disabled:cursor-not-allowed
                 bg-[var(--vscode-button-background)]
                 text-[var(--vscode-button-foreground)]
                 hover:bg-[var(--vscode-button-hoverBackground)]
@@ -5384,8 +5437,7 @@ const _ChatBubble = React.memo(({ threadId, acpSessionId, chatMessage, currCheck
 				</div>
 				{chatMessage.type === 'tool_request' ?
 					<div className={`${isCheckpointGhost ? 'opacity-50 pointer-events-none' : ''}`}>
-						<ToolApprovalQuestion toolMessage={chatMessage} />
-						<ToolRequestAcceptRejectButtons toolName={chatMessage.name} />
+						<ToolApprovalBlock toolMessage={chatMessage} />
 					</div> : null}
 			</>;}
 		return null;
