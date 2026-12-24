@@ -17,7 +17,7 @@
 
 /** Markdown highlights keyed by exact `vibeVersion` (e.g. "1.1.0"). */
 export const WHATS_NEW_BY_VERSION: Readonly<Record<string, string>> = {
-	'1.32.1': [
+	'1.33.0': [
 		'## ✨ Новое',
 		'',
 		'- **Чтение сканов и страниц с картинками — на выбор.** Экран «Чтение сканов» предлагает три пути: как раньше, подключить свой движок (Ollama, llama.cpp, LM Studio) или установить модель прямо в VibeIDE.',
