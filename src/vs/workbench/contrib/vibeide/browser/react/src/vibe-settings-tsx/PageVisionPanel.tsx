@@ -212,6 +212,8 @@ export const PageVisionPanel = () => {
 		borderRadius: 4,
 		padding: '4px 6px',
 		fontSize: 13,
+		// Как у полей адреса и модели над ним: в узкой колонке настроек список иначе уже их
+		width: '100%',
 	};
 
 	const radioLabelStyle: React.CSSProperties = { display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer' };

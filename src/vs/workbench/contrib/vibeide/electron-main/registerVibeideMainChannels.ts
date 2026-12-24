@@ -131,10 +131,14 @@ export function registerVibeideMainProcessChannels(
 	// Чтение страниц моделью живёт здесь по той же причине: помощник MLX — это процесс Python с
 	// моделью в памяти, он переживает перерисовку окна; сеть к внешнему движку и скачивание
 	// модели тоже отсюда. Каталог — `<данные приложения>/page-vision` (venv/, models/).
+	// Службы берутся здесь, при регистрации: accessor действителен только во время этого вызова,
+	// а канал пишет в лог позже — ленивый `accessor.get` ронял установку модели («Illegal state»).
+	const pageVisionLogService = accessor.get(ILogService);
+	const pageVisionConfiguration = accessor.get(IConfigurationService);
 	mainProcessElectronServer.registerChannel(VIBE_PAGE_VISION_CHANNEL, disposables.add(new PageVisionChannel({
 		dir: pageVisionDataDir(accessor.get(IEnvironmentMainService).userDataPath),
-		configuration: accessor.get(IConfigurationService),
-		log: message => accessor.get(ILogService).warn(message),
+		configuration: pageVisionConfiguration,
+		log: message => pageVisionLogService.warn(message),
 	})));
 	mainProcessElectronServer.registerChannel(VIBE_SUBSCRIPTION_QUOTA_CHANNEL, ProxyChannel.fromService(new VibeSubscriptionQuotaMainService(), disposables));
 
