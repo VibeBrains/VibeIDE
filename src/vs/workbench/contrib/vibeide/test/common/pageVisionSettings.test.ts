@@ -5,11 +5,9 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { Registry } from '../../../../../platform/registry/common/platform.js';
-import { Extensions, IConfigurationRegistry } from '../../../../../platform/configuration/common/configurationRegistry.js';
 import { readBuiltinModel, readExternalEndpoint, readExternalModel, readPageEngine } from '../../common/pageVision/engines.js';
 import { BUILTIN_MODEL_KEY, EXTERNAL_ENDPOINT_KEY, EXTERNAL_MODEL_KEY, EXTERNAL_MODEL_KIND_KEY, PAGE_ENGINE_KEY, PAGE_VISION_SETTING_DEFAULTS, readExternalModelKind } from '../../common/pageVision/pageVisionSettings.js';
-import '../../common/pageVision/pageVisionConfiguration.js';
+import { PAGE_VISION_CONFIGURATION_PROPERTIES } from '../../common/pageVision/pageVisionConfiguration.js';
 
 /**
  * Схема настроек «Чтение сканов»: умолчания должны быть прежними (Tesseract и малая модель),
@@ -20,7 +18,7 @@ suite('pageVision: настройки чтения сканов — умолча
 
 	ensureNoDisposablesAreLeakedInTestSuite();
 
-	const properties = () => Registry.as<IConfigurationRegistry>(Extensions.Configuration).getConfigurationProperties();
+	const properties = () => PAGE_VISION_CONFIGURATION_PROPERTIES;
 
 	test('умолчания: как раньше, малая модель 500M, Ollama на localhost', () => {
 		const props = properties();

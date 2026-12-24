@@ -13,13 +13,15 @@
 
 import { localize } from '../../../../../nls.js';
 import { Registry } from '../../../../../platform/registry/common/platform.js';
-import { IConfigurationRegistry, Extensions as ConfigurationExtensions } from '../../../../../platform/configuration/common/configurationRegistry.js';
+import { IConfigurationPropertySchema, IConfigurationRegistry, Extensions as ConfigurationExtensions } from '../../../../../platform/configuration/common/configurationRegistry.js';
 import { BUILTIN_MODEL_DEFAULT, EXTERNAL_ENDPOINT_DEFAULT, EXTERNAL_MODEL_DEFAULT, PAGE_ENGINE_DEFAULT } from './engines.js';
 import { PAGE_VISION_SETTING_DEFAULTS } from './pageVisionSettings.js';
 
-Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).registerConfiguration({
-	id: 'vibeide',
-	properties: {
+/**
+ * Схема настроек отдельным объектом: тест читает её отсюда, а не из глобального реестра —
+ * в общем прогоне реестр к моменту теста уже подменён другими наборами.
+ */
+export const PAGE_VISION_CONFIGURATION_PROPERTIES: Record<string, IConfigurationPropertySchema> = {
 		'vibeide.ocr.pageEngine': {
 			type: 'string',
 			enum: ['tesseract', 'builtin', 'external'],
@@ -61,5 +63,9 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 			default: PAGE_VISION_SETTING_DEFAULTS.externalModelKind,
 			description: localize('vibeide.ocr.externalModelKind', 'Какой протокол у вашего внешнего движка: родной протокол Ollama или OpenAI-совместимый (llama.cpp, LM Studio).'),
 		},
-	},
+	};
+
+Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).registerConfiguration({
+	id: 'vibeide',
+	properties: PAGE_VISION_CONFIGURATION_PROPERTIES,
 });
