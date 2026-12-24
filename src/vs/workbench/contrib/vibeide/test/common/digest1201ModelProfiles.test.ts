@@ -37,6 +37,16 @@ suite('DIGEST-1201 model profiles — новые модели, цены и ло�
 	 * Claude Opus 5.6 и Sonnet 5.6 (21.12.2026): цены прежние, данные о кэше сводка не называет — полей кэша нет.
 	 * Уровни Medium/High/Max; окна и запас вывода — как у 5.5, потому что сводка их не пересматривает.
 	 */
+	/** Таблица ищется без учёта регистра, а запись из неё бралась по исходному написанию — `minimax-m4` оставался без цены. */
+	test('MiniMax-M4 в другом регистре: та же запись таблицы и та же цена', () => {
+		const lower = caps('minimax', 'minimax-m4');
+		const exact = caps('minimax', 'MiniMax-M4');
+		assert.deepStrictEqual(
+			[lower.cost, lower.recognizedModelName, lower.contextWindow, lower.isUnrecognizedModel],
+			[exact.cost, 'MiniMax-M4', exact.contextWindow, false],
+		);
+	});
+
 	test('Claude Opus 5.6 и Sonnet 5.6: id, цена, уровни Medium/High/Max, окно 1M, без выдуманного кэша', () => {
 		const card = (provider: string, model: string) => {
 			const c = caps(provider, model);

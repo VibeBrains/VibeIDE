@@ -3181,7 +3181,8 @@ const resolveModelCapabilities = (
 	for (const modelName_ in modelOptions) {
 		const lowercaseModelName_ = modelName_.toLowerCase();
 		if (lowercaseModelName === lowercaseModelName_) {
-			return { ...modelOptions[modelName], ...catalogFields(catalogInfo), ...filePatch, ...overridesNorm, modelName, recognizedModelName: modelName, isUnrecognizedModel: false };
+			// The table is matched without case, so its entry is taken by its own key: read by the model's spelling, the entry came out undefined
+			return { ...modelOptions[modelName_], ...catalogFields(catalogInfo), ...filePatch, ...overridesNorm, modelName, recognizedModelName: modelName_, isUnrecognizedModel: false };
 		}
 	}
 
