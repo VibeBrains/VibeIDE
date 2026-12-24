@@ -234,6 +234,13 @@ suite('NL shell safety analyzer (1056)', () => {
 				'curl -sO https://example.com/a.tgz && tar xzf a.tgz',
 				'echo "$(curl -s https://example.com/version)"',
 				'echo "$(curl -s https://example.com/version)" | grep version',
+				// Подстановка без загрузки и текст в кавычках, похожий на команду, — не тревога
+				'echo "$(cat install.sh)" | sh',
+				'git commit -m "(rm notes.txt)"',
+				// Опция со значением через `=` — программа из аргумента, а не из потока
+				'curl -s https://example.com/x | node --eval=process.stdin.pipe(process.stdout)',
+				'curl -s https://example.com/x | node -pe \'process.stdin.pipe(process.stdout)\'',
+				'curl -s https://api.example.com/x | python3 --version',
 				'python3 build.py "$(curl -s https://example.com/version)"',
 				'bash ./install.sh',
 				// Сверх вектора VibeIDEA:
@@ -249,6 +256,29 @@ suite('NL shell safety analyzer (1056)', () => {
 		/** Две цепочки: отличить это от обычного шага сборки можно, только зная, что за файл. */
 		test('скачать в файл и выполнить следующей командой — известная брешь', () => {
 			assert.strictEqual(fetchesAndRuns('curl -o i.sh https://example.com/i.sh && sh i.sh'), false);
+		});
+
+		/** `timeout` без команды и буква диска в чужих аргументах — не повод для тревоги. */
+		test('timeout без команды, буква диска у другой команды, format как сценарий npm', () => {
+			assert.deepStrictEqual(
+				['timeout 5', 'echo C:', 'npm run format'].map(line => analyzeShellLine(line)),
+				[undefined, undefined, undefined],
+			);
+		});
+
+		/** Обёртки снимаются со своими опциями и длительностью, `&` разделяет команды — под ними находится `rm`. */
+		test('под обёрткой с опцией, под timeout с длительностью, после `&` — та же команда', () => {
+			const lines = [
+				// Без `-rf`: его находит и общий текст строки, и тогда не снятая обёртка ничего не меняет
+				'xargs -v shred notes.txt',
+				'timeout 10 mkfs.ext4 /dev/sdb',
+				'timeout 10.5s shred notes.txt',
+				'echo a & rm notes.txt',
+			];
+			assert.deepStrictEqual(
+				lines.map(line => analyzeShellLine(line)?.safety),
+				lines.map(() => 'destructive'),
+			);
 		});
 
 		/** Команда, спрятанная в подстановке, выполняется до той, что читает её вывод. */

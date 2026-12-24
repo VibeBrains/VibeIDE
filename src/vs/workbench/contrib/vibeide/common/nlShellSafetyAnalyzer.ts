@@ -597,11 +597,16 @@ function runsStdin(stage: readonly string[]): boolean {
 		if (interpreter.stdinFlags?.has(arg)) {
 			return true;
 		}
-		if (interpreter.programFlags.has(arg)) {
+		// `--eval=code` carries its value in the same argument: the program is that code, not the pipe
+		if (interpreter.programFlags.has(arg) || (arg.startsWith('--') && interpreter.programFlags.has(arg.slice(0, arg.indexOf('='))))) {
 			return args[i + 1] === '-';
 		}
+		// A long option is an option: the interpreter then takes its program from an operand, not the pipe
+		if (arg.startsWith('--')) {
+			return false;
+		}
 		// A cluster of short flags: `-xs`, `-ec`, `-lane`.
-		if (!arg.startsWith('--') && arg.length > 2) {
+		if (arg.length > 2) {
 			const letters = [...arg.slice(1)];
 			if (letters.some(letter => interpreter.stdinLetters?.includes(letter))) {
 				return true;
