@@ -308,6 +308,8 @@
 			"import './contrib/vibeide/electron-browser/modelQuirksCatalogStatusService.js';",
 			"import './contrib/vibeide/electron-browser/modelsDevCatalogStatusService.js';",
 			"import './contrib/vibeide/electron-browser/ollamaInstallerService.js';",
+			"import './contrib/vibeide/electron-browser/pageVision/pageVisionReaderContribution.js';",
+			"import './contrib/vibeide/electron-browser/pageVision/pageVisionService.js';",
 			"import './contrib/vibeide/electron-browser/remoteCatalogService.js';",
 			"import './contrib/vibeide/electron-browser/sendLLMMessageService.js';",
 			"import './contrib/vibeide/electron-browser/telegram/vibeTelegramBridgeContribution.js';",
