@@ -67,6 +67,17 @@ ensure_layout_venv() {
     "$VIBE_DMG_LAYOUT_VENV/bin/pip" install --quiet -r "$ROOT/scripts/dmg/requirements.txt"
 }
 
+# Извлечь образ, подождав систему: сразу после записи на томе ещё стоит Spotlight или fseventsd,
+# и hdiutil отвечает «Resource busy» (код 16). Спокойное извлечение, затем три попытки с -force.
+detach_volume() {
+	hdiutil detach "$1" > /dev/null 2>&1 && return 0
+	for _ in 1 2 3; do
+		sleep 3
+		hdiutil detach "$1" -force > /dev/null 2>&1 && return 0
+	done
+	hdiutil detach "$1" -force
+}
+
 STAGE="$(mktemp -d)"
 RENDER="$(mktemp -d)"
 RW_DMG="$(mktemp -u).dmg"
@@ -130,7 +141,7 @@ echo "build-dmg-macos: layout written for $APP_NAME"
 # and a viewer who shows hidden files would find it lying in the window.
 rm -rf "$MOUNT_POINT/.fseventsd"
 sync
-hdiutil detach "$MOUNT_POINT" > /dev/null
+detach_volume "$MOUNT_POINT"
 MOUNT_POINT=''
 
 # ── 3. Compress into the image we ship ──────────────────────────────────────────────────────────
@@ -166,7 +177,7 @@ fi
 	--app-position "$APP_X,$APP_Y" \
 	--applications-position "$APPS_X,$APPS_Y" \
 	--background-folder-position "$APP_X,$BACKGROUND_FOLDER_Y"
-hdiutil detach "$MOUNT_POINT" > /dev/null
+detach_volume "$MOUNT_POINT"
 MOUNT_POINT=''
 
 echo "build-dmg-macos: $DMG_PATH"

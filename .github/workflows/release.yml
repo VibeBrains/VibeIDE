@@ -259,11 +259,17 @@ jobs:
       # Образ собирает наш scripts/build-dmg-macos.sh — тот же, что у release-macos.sh: свой фон, раскладка, том «VibeIDE».
       # Апстримовый build/darwin/create-dmg.ts не используется: он даёт фон VS Code и том «VS Code»
       - name: Create .dmg
+        # Без автообновления и проверки зависимостей: иначе brew на Intel-раннере пересобирал
+        # из исходников openssl и cmake ради librsvg и шаг умирал по времени (v1.33.0).
+        # Ставится только то, чего в образе нет; то, что стоит, не трогается.
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
         run: |
           brew install librsvg
           mkdir -p .build/darwin-${{ matrix.arch }}
           scripts/build-dmg-macos.sh "../VibeIDE-darwin-${{ matrix.arch }}/VibeIDE.app" ".build/darwin-${{ matrix.arch }}/VibeIDE-${VIBE_VERSION#v}-darwin-${{ matrix.arch }}.dmg"
-        timeout-minutes: 20
+        timeout-minutes: 30
 
       # ditto сохраняет подпись и расширенные атрибуты в portable ZIP для каждой архитектуры
       - name: Create portable .zip
