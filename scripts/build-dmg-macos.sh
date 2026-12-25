@@ -54,7 +54,6 @@ BACKGROUND_FOLDER_Y=$((WINDOW_HEIGHT + 150))
 
 [[ -d "$APP" ]] || { echo "build-dmg-macos: app not found: $APP" >&2; exit 1; }
 [[ -f "$BACKGROUND_SVG" ]] || { echo "build-dmg-macos: background not found: $BACKGROUND_SVG" >&2; exit 1; }
-command -v rsvg-convert > /dev/null 2>&1 || { echo "build-dmg-macos: rsvg-convert not found (brew install librsvg) — it draws the background" >&2; exit 1; }
 command -v python3 > /dev/null 2>&1 || { echo "build-dmg-macos: python3 not found — required to bootstrap the layout venv" >&2; exit 1; }
 
 VIBE_DMG_LAYOUT_VENV="${VIBE_DMG_LAYOUT_VENV:-$ROOT/.build/dmg-layout-venv}"
@@ -98,10 +97,23 @@ trap cleanup EXIT
 # was drawn for.
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist" 2> /dev/null || true)"
 [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "build-dmg-macos: no usable CFBundleShortVersionString in $APP: '$VERSION'" >&2; exit 1; }
-[[ "$(grep -c '__VERSION__' "$BACKGROUND_SVG")" == '1' ]] || { echo "build-dmg-macos: $BACKGROUND_SVG must carry the __VERSION__ placeholder exactly once" >&2; exit 1; }
-sed "s/__VERSION__/$VERSION/" "$BACKGROUND_SVG" > "$RENDER/background.svg"
-rsvg-convert -w "$WINDOW_WIDTH" -h "$WINDOW_HEIGHT" -o "$RENDER/background-1x.png" "$RENDER/background.svg"
-rsvg-convert -w $((WINDOW_WIDTH * 2)) -h $((WINDOW_HEIGHT * 2)) -o "$RENDER/background-2x.png" "$RENDER/background.svg"
+# CI hands the drawn pages in (VIBE_DMG_BACKGROUND_DIR, drawn by scripts/dmg/render-background.sh):
+# there rsvg-convert comes from apt, because Homebrew on the Intel runner rebuilds librsvg from source.
+# Pages drawn for another version are refused — the window must name the build inside the image.
+if [[ -n "${VIBE_DMG_BACKGROUND_DIR:-}" ]]; then
+	[[ -f "$VIBE_DMG_BACKGROUND_DIR/background.version" && "$(cat "$VIBE_DMG_BACKGROUND_DIR/background.version")" == "$VERSION" ]] \
+		|| { echo "build-dmg-macos: $VIBE_DMG_BACKGROUND_DIR holds no background for $VERSION" >&2; exit 1; }
+	for page in background-1x.png background-2x.png; do
+		[[ -s "$VIBE_DMG_BACKGROUND_DIR/$page" ]] || { echo "build-dmg-macos: $VIBE_DMG_BACKGROUND_DIR/$page is missing" >&2; exit 1; }
+		cp "$VIBE_DMG_BACKGROUND_DIR/$page" "$RENDER/$page"
+	done
+else
+	command -v rsvg-convert > /dev/null 2>&1 || { echo "build-dmg-macos: rsvg-convert not found (brew install librsvg) — it draws the background" >&2; exit 1; }
+	[[ "$(grep -c '__VERSION__' "$BACKGROUND_SVG")" == '1' ]] || { echo "build-dmg-macos: $BACKGROUND_SVG must carry the __VERSION__ placeholder exactly once" >&2; exit 1; }
+	sed "s/__VERSION__/$VERSION/" "$BACKGROUND_SVG" > "$RENDER/background.svg"
+	rsvg-convert -w "$WINDOW_WIDTH" -h "$WINDOW_HEIGHT" -o "$RENDER/background-1x.png" "$RENDER/background.svg"
+	rsvg-convert -w $((WINDOW_WIDTH * 2)) -h $((WINDOW_HEIGHT * 2)) -o "$RENDER/background-2x.png" "$RENDER/background.svg"
+fi
 # One TIFF with both pages: Finder takes the 2x page on a Retina screen, and 1x alone is blurry there.
 BACKGROUND="$RENDER/background.tiff"
 # tiffutil reports success on stderr; its words are shown only when it fails.
